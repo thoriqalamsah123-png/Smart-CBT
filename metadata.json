@@ -1,0 +1,8 @@
+{
+  "name": "SMART CBT",
+  "description": "Platform Computer Based Test (CBT), Try Out, dan Ujian Online berbasis Firebase dengan multi-role RBAC, bank soal fleksibel, import Word (.docx), autosave realtime, dan pelaporan lengkap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,528 @@
+{
+  "entities": {
+    "ApplicationSettings": {
+      "title": "ApplicationSettings",
+      "description": "Global application identity, branding, academic period, and exam defaults.",
+      "type": "object",
+      "properties": {
+        "appName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "institutionName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 500 },
+        "primaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "maxLength": 7 },
+        "logoUrl": { "type": "string", "maxLength": 2000 },
+        "faviconUrl": { "type": "string", "maxLength": 2000 },
+        "academicYear": { "type": "string", "maxLength": 30 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "examPeriod": { "type": "string", "maxLength": 100 },
+        "allowSelfRegistration": { "type": "boolean" },
+        "defaultTabTolerance": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["appName", "institutionName", "primaryColor", "academicYear", "semester", "updatedAt", "updatedBy"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account profile and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 64 },
+        "nisNisn": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "guru", "pengawas", "peserta"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 100 },
+        "batchYear": { "type": "string", "maxLength": 20 },
+        "major": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "photoUrl": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AccountLookup": {
+      "title": "AccountLookup",
+      "description": "Maps normalized username or NIS/NISN identifier to login email.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "identifier": { "type": "string", "maxLength": 64 },
+        "identifierType": { "type": "string", "enum": ["username", "nisn"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "identifier", "identifierType", "active", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Academic year and semester configuration.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 40 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["name", "semester", "isActive", "createdAt", "updatedAt", "createdBy"]
+    },
+    "ClassGroup": {
+      "title": "ClassGroup",
+      "description": "Student class, cohort, and major grouping.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "gradeLevel": { "type": "string", "maxLength": 30 },
+        "batchYear": { "type": "string", "maxLength": 20 },
+        "major": { "type": "string", "maxLength": 80 },
+        "homeroomTeacher": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["name", "gradeLevel", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Academic subject metadata.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["code", "name", "createdAt", "updatedAt", "createdBy"]
+    },
+    "QuestionBank": {
+      "title": "QuestionBank",
+      "description": "Container grouping questions by subject and author.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 150 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "visibility": { "type": "string", "enum": ["private", "shared"] },
+        "questionCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["title", "subjectId", "subjectName", "ownerId", "visibility", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Complete question item including answer key and rubric (restricted to teachers/admins).",
+      "type": "object",
+      "properties": {
+        "bankId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 120 },
+        "topic": { "type": "string", "maxLength": 120 },
+        "tags": { "type": "array" },
+        "type": { "type": "string", "maxLength": 40 },
+        "difficulty": { "type": "string", "enum": ["easy", "medium", "hard"] },
+        "weight": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "active"] },
+        "stimulus": { "type": "string", "maxLength": 25000 },
+        "prompt": { "type": "string", "maxLength": 20000 },
+        "mediaUrl": { "type": "string", "maxLength": 2000 },
+        "mediaType": { "type": "string", "enum": ["none", "image", "audio", "video"] },
+        "tableData": { "type": "object" },
+        "mathFormula": { "type": "string", "maxLength": 2000 },
+        "options": { "type": "array" },
+        "matchingPairs": { "type": "array" },
+        "answerKey": { "type": "object" },
+        "scoringConfig": { "type": "object" },
+        "explanation": { "type": "string", "maxLength": 15000 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["bankId", "subjectId", "type", "difficulty", "weight", "status", "prompt", "ownerId", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Exam schedule, rules, and publication settings without exposing answer keys.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "mode": { "type": "string", "enum": ["tryout", "scheduled", "practice", "token", "class", "combined", "remedial"] },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 120 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "targetClassIds": { "type": "array" },
+        "startTime": { "type": "string", "maxLength": 40 },
+        "endTime": { "type": "string", "maxLength": 40 },
+        "durationMinutes": { "type": "number" },
+        "questionCount": { "type": "number" },
+        "passingScore": { "type": "number" },
+        "shuffleQuestions": { "type": "boolean" },
+        "shuffleOptions": { "type": "boolean" },
+        "allowBackNavigation": { "type": "boolean" },
+        "maxAttempts": { "type": "number" },
+        "requireToken": { "type": "boolean" },
+        "tokenHash": { "type": "string", "maxLength": 128 },
+        "requirePassword": { "type": "boolean" },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "instructions": { "type": "string", "maxLength": 5000 },
+        "status": { "type": "string", "enum": ["draft", "published", "ongoing", "completed", "archived"] },
+        "publishResults": { "type": "boolean" },
+        "showRanking": { "type": "boolean" },
+        "showAnswersAfterSubmit": { "type": "boolean" },
+        "tabSwitchTolerance": { "type": "number" },
+        "allowProctorExtraTime": { "type": "boolean" },
+        "hasEssayQuestions": { "type": "boolean" },
+        "totalMaxScore": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["title", "mode", "subjectId", "teacherId", "durationMinutes", "questionCount", "passingScore", "status", "createdAt", "updatedAt", "createdBy"]
+    },
+    "ExamPaper": {
+      "title": "ExamPaper",
+      "description": "Sanitized exam questions without answer keys for examinees.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "questions": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["examId", "questions", "updatedAt", "updatedBy"]
+    },
+    "ExamSecret": {
+      "title": "ExamSecret",
+      "description": "Protected exam answer keys, rubrics, and plaintext access tokens (teachers/admins only).",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "examToken": { "type": "string", "maxLength": 40 },
+        "examPassword": { "type": "string", "maxLength": 64 },
+        "keys": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["examId", "keys", "updatedAt", "updatedBy"]
+    },
+    "PracticeSolution": {
+      "title": "PracticeSolution",
+      "description": "Explanations and answer keys released strictly after submission in practice/review exams.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "solutions": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["examId", "solutions", "updatedAt", "updatedBy"]
+    },
+    "ExamSession": {
+      "title": "ExamSession",
+      "description": "Live examinee session state, server-backed timer, and proctoring telemetry.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "nisNisn": { "type": "string", "maxLength": 40 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 100 },
+        "attemptNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["in_progress", "submitted", "graded", "terminated"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "durationMinutes": { "type": "number" },
+        "extraMinutes": { "type": "number" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time" },
+        "connectionStatus": { "type": "string", "enum": ["online", "offline"] },
+        "answeredCount": { "type": "number" },
+        "totalQuestions": { "type": "number" },
+        "tabSwitchCount": { "type": "number" },
+        "refreshCount": { "type": "number" },
+        "deviceSessionId": { "type": "string", "maxLength": 128 },
+        "questionOrder": { "type": "array" },
+        "tokenHashAttempt": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "examTitle", "userId", "userName", "attemptNumber", "status", "startedAt", "durationMinutes", "extraMinutes", "totalQuestions", "createdAt", "updatedAt"]
+    },
+    "ExamAnswers": {
+      "title": "ExamAnswers",
+      "description": "Examinee answers mapped by question ID, locked upon session submission.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "maxLength": 256 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "answers": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "examId", "userId", "answers", "updatedAt"]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Evaluated exam result, essay grading breakdown, and audit trail.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "subjectName": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "nisNisn": { "type": "string", "maxLength": 40 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 100 },
+        "sessionId": { "type": "string", "maxLength": 256 },
+        "attemptNumber": { "type": "number" },
+        "objectiveScore": { "type": "number" },
+        "essayScore": { "type": "number" },
+        "totalScore": { "type": "number" },
+        "rawScore": { "type": "number" },
+        "maxRawScore": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "unansweredCount": { "type": "number" },
+        "kkm": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "gradingStatus": { "type": "string", "enum": ["pending_auto", "pending_essay", "graded"] },
+        "published": { "type": "boolean" },
+        "questionBreakdown": { "type": "array" },
+        "auditLog": { "type": "array" },
+        "gradedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "examTitle", "userId", "userName", "sessionId", "totalScore", "passed", "gradingStatus", "published", "createdAt", "updatedAt"]
+    },
+    "ExamLeaderboard": {
+      "title": "ExamLeaderboard",
+      "description": "Published summary statistics and ranking for an exam.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "entries": { "type": "array" },
+        "stats": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["examId", "examTitle", "entries", "stats", "updatedAt", "updatedBy"]
+    },
+    "ExamSupervisor": {
+      "title": "ExamSupervisor",
+      "description": "Proctor assignment to an exam room.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "supervisorId": { "type": "string", "maxLength": 128 },
+        "supervisorName": { "type": "string", "maxLength": 120 },
+        "roomName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["examId", "supervisorId", "supervisorName", "createdAt", "updatedAt", "createdBy"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "System and academic announcements.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 5000 },
+        "priority": { "type": "string", "enum": ["info", "important", "urgent"] },
+        "targetRole": { "type": "string", "enum": ["all", "peserta", "guru", "pengawas"] },
+        "pinned": { "type": "boolean" },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "content", "priority", "targetRole", "authorId", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Realtime in-app notification record.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "targetRole": { "type": "string", "enum": ["all", "peserta", "guru", "pengawas", "admin"] },
+        "type": { "type": "string", "enum": ["exam_new", "schedule_change", "result_published", "exam_starting", "system"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["recipientId", "targetRole", "type", "title", "message", "isRead", "createdAt", "createdBy"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit trail of system and exam activity.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "maxLength": 30 },
+        "action": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["auth", "exam", "proctor", "bank", "admin", "backup"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "severity": { "type": "string", "enum": ["info", "warning", "alert"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "action", "category", "severity", "createdAt"]
+    },
+    "ProctorIncident": {
+      "title": "ProctorIncident",
+      "description": "Logged exam disruption or supervisor report.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "sessionId": { "type": "string", "maxLength": 256 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "supervisorId": { "type": "string", "maxLength": 128 },
+        "supervisorName": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "enum": ["tab_switch", "disconnect", "refresh", "device_conflict", "manual_report", "extra_time"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "studentId", "type", "description", "severity", "resolved", "createdAt", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Audit record of database backup and restore actions.",
+      "type": "object",
+      "properties": {
+        "actionType": { "type": "string", "enum": ["export", "restore"] },
+        "scope": { "type": "string", "maxLength": 100 },
+        "itemCount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actionType", "scope", "itemCount", "createdBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/application_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ApplicationSettings" },
+      "description": "Global application configuration and branding."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and RBAC role mappings."
+    },
+    "/account_lookup/{identifier}": {
+      "schema": { "$ref": "#/entities/AccountLookup" },
+      "description": "Username and NIS/NISN to email lookup index."
+    },
+    "/academic_years/{yearId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Academic years and active semesters."
+    },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ClassGroup" },
+      "description": "Classes, cohorts, and majors."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Academic subjects."
+    },
+    "/question_banks/{bankId}": {
+      "schema": { "$ref": "#/entities/QuestionBank" },
+      "description": "Question bank collections."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Full question documents with answer keys (staff/teacher only)."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Exam configuration and schedule metadata."
+    },
+    "/exam_papers/{examId}": {
+      "schema": { "$ref": "#/entities/ExamPaper" },
+      "description": "Sanitized exam questions without answer keys."
+    },
+    "/exam_secrets/{examId}": {
+      "schema": { "$ref": "#/entities/ExamSecret" },
+      "description": "Protected exam answer keys and tokens (teacher/admin only)."
+    },
+    "/practice_solutions/{examId}": {
+      "schema": { "$ref": "#/entities/PracticeSolution" },
+      "description": "Practice exam solutions unlocked strictly after submission."
+    },
+    "/exam_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ExamSession" },
+      "description": "Live examinee exam sessions."
+    },
+    "/exam_answers/{sessionId}": {
+      "schema": { "$ref": "#/entities/ExamAnswers" },
+      "description": "Autosaved student answers per session."
+    },
+    "/exam_results/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Evaluated exam results and score revisions."
+    },
+    "/exam_leaderboard/{examId}": {
+      "schema": { "$ref": "#/entities/ExamLeaderboard" },
+      "description": "Published exam statistics and rankings."
+    },
+    "/exam_supervisors/{assignmentId}": {
+      "schema": { "$ref": "#/entities/ExamSupervisor" },
+      "description": "Supervisor/proctor assignments."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Platform announcements."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Realtime notifications."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Audit and activity logs."
+    },
+    "/proctor_incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/ProctorIncident" },
+      "description": "Proctoring incident reports."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Backup and restore history records."
+    }
+  }
+}
