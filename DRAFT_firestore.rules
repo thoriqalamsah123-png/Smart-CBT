@@ -561,7 +561,7 @@ service cloud.firestore {
 
     match /academic_years/{yearId} {
       allow get: if isValidId(yearId) && isActiveUser();
-      allow list: if isActiveUser() && existing().name is string;
+      allow list: if isStaff();
       allow create: if isValidId(yearId)
         && isAdminOrSuper()
         && isValidAcademicYear(incoming())
@@ -579,7 +579,7 @@ service cloud.firestore {
 
     match /classes/{classId} {
       allow get: if isValidId(classId) && isActiveUser();
-      allow list: if isActiveUser() && existing().name is string;
+      allow list: if isStaff();
       allow create: if isValidId(classId)
         && isAdminOrSuper()
         && isValidClassGroup(incoming())
@@ -597,7 +597,7 @@ service cloud.firestore {
 
     match /subjects/{subjectId} {
       allow get: if isValidId(subjectId) && isActiveUser();
-      allow list: if isActiveUser() && existing().name is string;
+      allow list: if isStaff();
       allow create: if isValidId(subjectId)
         && isTeacherOrAdmin()
         && isValidSubject(incoming())

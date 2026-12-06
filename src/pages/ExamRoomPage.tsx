@@ -20,6 +20,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useToast } from '../context/ToastContext';
@@ -215,7 +216,7 @@ export function ExamRoomPage() {
           (err) => console.warn('Session listener:', err.message)
         );
       } catch (err) {
-        showToast('Gagal membuka ruang ujian', 'error', err instanceof Error ? err.message : undefined);
+        showToast('Gagal membuka ruang ujian', 'error', formatFirestoreErrorMessage(err));
       } finally {
         setLoading(false);
       }
@@ -280,7 +281,7 @@ export function ExamRoomPage() {
       setStarted(true);
       showToast('Ujian dimulai. Selamat mengerjakan!', 'success');
     } catch (err) {
-      showToast('Gagal memulai ujian', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal memulai ujian', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -446,7 +447,7 @@ export function ExamRoomPage() {
         setConfirmFinishOpen(false);
         navigate(`/grading?examId=${exam.id}`);
       } catch (err) {
-        showToast('Gagal mengirim ujian', 'error', err instanceof Error ? err.message : undefined);
+        showToast('Gagal mengirim ujian', 'error', formatFirestoreErrorMessage(err));
       } finally {
         setSubmitting(false);
       }

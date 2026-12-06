@@ -21,7 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { collection, doc, limit, onSnapshot, orderBy, query, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { useAuth } from '../../context/AuthContext';
 import { useBranding } from '../../context/BrandingContext';
@@ -130,15 +130,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const q = query(
       collection(db, 'notifications'),
       where('recipientId', 'in', [profile.uid, 'all']),
-      orderBy('createdAt', 'desc'),
-      limit(20)
+      limit(30)
     );
+    const toTime = (ts: unknown): number => {
+      if (!ts || typeof ts !== 'object') return 0;
+      if ('toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+        return (ts as { toMillis: () => number }).toMillis();
+      }
+      if ('seconds' in ts) return Number((ts as { seconds: number }).seconds) * 1000;
+      return 0;
+    };
     const unsub = onSnapshot(
       q,
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<NotificationItem, 'id'>) }))
-          .filter((n) => n.targetRole === 'all' || n.targetRole === profile.role || n.recipientId === profile.uid);
+          .filter((n) => n.targetRole === 'all' || n.targetRole === profile.role || n.recipientId === profile.uid)
+          .sort((a, b) => toTime(b.createdAt) - toTime(a.createdAt))
+          .slice(0, 20);
         setNotifications(list);
       },
       (err) => {

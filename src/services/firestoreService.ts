@@ -43,6 +43,24 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 }
 
+function toMillis(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (typeof val === 'string') return Date.parse(val) || 0;
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (typeof val === 'object' && val !== null && 'seconds' in val) {
+    return Number((val as { seconds: number }).seconds) * 1000;
+  }
+  return 0;
+}
+
 export async function logActivity(payload: {
   userId: string;
   userName: string;
@@ -145,21 +163,27 @@ export async function fetchUsersPaginated(options?: {
 }): Promise<{ items: UserProfile[]; lastDoc: DocumentSnapshot | null }> {
   const path = 'users';
   const lim = options?.limitCount ?? 50;
+  const hasRoleFilter = Boolean(options?.roleFilter && options.roleFilter !== 'all');
   try {
     const constraints = [];
-    if (options?.roleFilter && options.roleFilter !== 'all') {
+    if (hasRoleFilter && options?.roleFilter) {
       constraints.push(where('role', '==', options.roleFilter));
-    }
-    constraints.push(orderBy('createdAt', 'desc'));
-    if (options?.cursor) {
-      constraints.push(startAfter(options.cursor));
+    } else {
+      constraints.push(orderBy('createdAt', 'desc'));
+      if (options?.cursor) {
+        constraints.push(startAfter(options.cursor));
+      }
     }
     constraints.push(limit(lim));
 
     const q = query(collection(db, 'users'), ...constraints);
     const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }));
+    if (hasRoleFilter) {
+      items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
     return {
-      items: snap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id })),
+      items,
       lastDoc: snap.docs.length ? snap.docs[snap.docs.length - 1] : null,
     };
   } catch (error) {
@@ -454,18 +478,24 @@ export async function fetchQuestions(options?: {
   subjectId?: string;
   limitCount?: number;
 }): Promise<QuestionItem[]> {
+  const hasFilter = Boolean(options?.bankId || options?.subjectId);
   try {
     const constraints = [];
     if (options?.bankId) {
       constraints.push(where('bankId', '==', options.bankId));
     } else if (options?.subjectId) {
       constraints.push(where('subjectId', '==', options.subjectId));
+    } else {
+      constraints.push(orderBy('createdAt', 'desc'));
     }
-    constraints.push(orderBy('createdAt', 'desc'));
     constraints.push(limit(options?.limitCount ?? 200));
 
     const snap = await getDocs(query(collection(db, 'questions'), ...constraints));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuestionItem, 'id'>) }));
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuestionItem, 'id'>) }));
+    if (hasFilter) {
+      items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
+    return items;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'questions');
   }
@@ -557,7 +587,11 @@ export async function fetchExams(isStaffUser: boolean): Promise<ExamConfig[]> {
           limit(100)
         );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamConfig, 'id'>) }));
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamConfig, 'id'>) }));
+    if (!isStaffUser) {
+      items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
+    return items;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'exams');
   }
@@ -637,11 +671,14 @@ export async function fetchAnnouncements(isStaffUser: boolean): Promise<Announce
       : query(
           collection(db, 'announcements'),
           where('targetRole', 'in', ['all', 'peserta']),
-          orderBy('createdAt', 'desc'),
           limit(30)
         );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }));
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }));
+    if (!isStaffUser) {
+      items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
+    return items;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'announcements');
   }
@@ -674,11 +711,18 @@ export async function createNotificationBroadcast(payload: {
 export async function fetchExamSessions(examId?: string): Promise<ExamSession[]> {
   try {
     const constraints = [];
-    if (examId) constraints.push(where('examId', '==', examId));
-    constraints.push(orderBy('updatedAt', 'desc'));
+    if (examId) {
+      constraints.push(where('examId', '==', examId));
+    } else {
+      constraints.push(orderBy('updatedAt', 'desc'));
+    }
     constraints.push(limit(200));
     const snap = await getDocs(query(collection(db, 'exam_sessions'), ...constraints));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }));
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }));
+    if (examId) {
+      items.sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
+    }
+    return items;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'exam_sessions');
   }
@@ -705,11 +749,18 @@ export async function fetchExamResults(options?: {
 export async function fetchIncidents(examId?: string): Promise<ProctorIncidentItem[]> {
   try {
     const constraints = [];
-    if (examId) constraints.push(where('examId', '==', examId));
-    constraints.push(orderBy('createdAt', 'desc'));
+    if (examId) {
+      constraints.push(where('examId', '==', examId));
+    } else {
+      constraints.push(orderBy('createdAt', 'desc'));
+    }
     constraints.push(limit(100));
     const snap = await getDocs(query(collection(db, 'proctor_incidents'), ...constraints));
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProctorIncidentItem, 'id'>) }));
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProctorIncidentItem, 'id'>) }));
+    if (examId) {
+      items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
+    return items;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'proctor_incidents');
   }

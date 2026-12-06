@@ -18,6 +18,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useToast } from '../context/ToastContext';
@@ -72,17 +73,43 @@ export function ReportsBackupPage() {
   const isSuperAdmin = profile?.role === 'super_admin';
 
   const loadAll = async () => {
-    const [eList, rList] = await Promise.all([fetchExams(true), fetchExamResults({})]);
-    setExams(eList);
-    setResults(rList);
+    try {
+      const [examsRes, resultsRes] = await Promise.allSettled([
+        fetchExams(true),
+        fetchExamResults({}),
+      ]);
+      const failures: string[] = [];
 
-    if (isSuperAdmin) {
-      const bSnap = await getDocs(
-        query(collection(db, 'backups'), orderBy('createdAt', 'desc'), limit(20))
-      );
-      setBackupLogs(
-        bSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BackupHistoryItem, 'id'>) }))
-      );
+      if (examsRes.status === 'fulfilled') {
+        setExams(examsRes.value);
+      } else {
+        failures.push(formatFirestoreErrorMessage(examsRes.reason));
+      }
+
+      if (resultsRes.status === 'fulfilled') {
+        setResults(resultsRes.value);
+      } else {
+        failures.push(formatFirestoreErrorMessage(resultsRes.reason));
+      }
+
+      if (isSuperAdmin) {
+        try {
+          const bSnap = await getDocs(
+            query(collection(db, 'backups'), orderBy('createdAt', 'desc'), limit(20))
+          );
+          setBackupLogs(
+            bSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BackupHistoryItem, 'id'>) }))
+          );
+        } catch (err) {
+          failures.push(formatFirestoreErrorMessage(err));
+        }
+      }
+
+      if (failures.length > 0) {
+        showToast('Sebagian data laporan gagal dimuat', 'error', failures[0]);
+      }
+    } catch (err) {
+      showToast('Gagal memuat laporan', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -165,7 +192,7 @@ export function ReportsBackupPage() {
       showToast(`Backup selesai (${itemCount} dokumen)`, 'success');
       await loadAll();
     } catch (err) {
-      showToast('Gagal mengekspor backup', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal mengekspor backup', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -240,7 +267,7 @@ export function ReportsBackupPage() {
       setPendingRestore(null);
       await loadAll();
     } catch (err) {
-      showToast('Restore gagal', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Restore gagal', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setRestoring(false);
     }

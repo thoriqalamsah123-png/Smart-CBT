@@ -4,7 +4,12 @@ import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { isFirebaseConfigured } from '../firebase/config';
+import {
+  firebaseInitVerification,
+  firebaseProjectId,
+  isFirebaseConfigured,
+} from '../firebase/config';
+import { diagnoseFirebaseAuthConfig } from '../firebase/diagnostics';
 
 export function LoginPage() {
   const {
@@ -26,7 +31,12 @@ export function LoginPage() {
   const [nisNisn, setNisNisn] = useState('');
   const [resetEmail, setResetEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [providerNotice, setProviderNotice] = useState<string | null>(null);
+  const [providerNotice, setProviderNotice] = useState<string | null>(() => {
+    if (!firebaseInitVerification.valid && firebaseInitVerification.errors.length > 0) {
+      return `Verifikasi inisialisasi Firebase mendeteksi kendala konfigurasi: ${firebaseInitVerification.errors.join(' ')}`;
+    }
+    return null;
+  });
 
   const handleGoogleLogin = async () => {
     setSubmitting(true);
@@ -35,11 +45,29 @@ export function LoginPage() {
       await loginWithGoogle();
       showToast('Berhasil masuk dengan akun Google', 'success');
     } catch (err) {
-      showToast(
-        'Login Google dibatalkan atau gagal',
-        'error',
-        err instanceof Error ? err.message : undefined
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('auth/unauthorized-domain') ||
+        msg.includes('auth/invalid-api-key') ||
+        msg.includes('auth/configuration-not-found')
+      ) {
+        const report = await diagnoseFirebaseAuthConfig();
+        if (report.errors.length > 0) {
+          setProviderNotice(
+            `${report.errors.join(' ')}${report.recommendations.length > 0 ? ` Saran: ${report.recommendations[0]}` : ''}`
+          );
+        } else {
+          const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+          setProviderNotice(
+            `Domain "${currentHost}" belum terdaftar pada Authorized domains di proyek Firebase aktif (${firebaseProjectId}).`
+          );
+        }
+      } else if (msg.includes('auth/operation-not-allowed')) {
+        setProviderNotice(
+          `Provider Google Sign-In belum diaktifkan pada Firebase Console proyek "${firebaseProjectId}" (Authentication > Sign-in method > Google).`
+        );
+      }
+      showToast('Login Google dibatalkan atau gagal', 'error', msg);
     } finally {
       setSubmitting(false);
     }

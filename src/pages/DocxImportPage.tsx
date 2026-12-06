@@ -8,6 +8,7 @@ import {
   Save,
   Trash2,
 } from 'lucide-react';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -32,10 +33,14 @@ export function DocxImportPage() {
   const [fileName, setFileName] = useState('');
 
   useEffect(() => {
-    fetchQuestionBanks().then((list) => {
-      setBanks(list);
-      if (list.length) setTargetBankId(list[0].id);
-    });
+    fetchQuestionBanks()
+      .then((list) => {
+        setBanks(list);
+        if (list.length) setTargetBankId(list[0].id);
+      })
+      .catch((err) => {
+        showToast('Gagal memuat bank soal', 'error', formatFirestoreErrorMessage(err));
+      });
   }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -126,7 +131,7 @@ export function DocxImportPage() {
       setReport(null);
       setFileName('');
     } catch (err) {
-      showToast('Gagal menyimpan hasil import', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan hasil import', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSaving(false);
     }

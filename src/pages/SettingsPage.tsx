@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Database, Save, ShieldCheck, Upload } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Database, RefreshCw, Save, ShieldCheck, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useToast } from '../context/ToastContext';
-import { firebaseDatabaseId, firebaseProjectId } from '../firebase/config';
+import { firebaseAuthDomain, firebaseDatabaseId, firebaseProjectId } from '../firebase/config';
+import {
+  diagnoseFirebaseAuthConfig,
+  type FirebaseAuthDiagnosticReport,
+} from '../firebase/diagnostics';
 import {
   logActivity,
   saveApplicationSettings,
@@ -18,10 +22,34 @@ export function SettingsPage() {
 
   const [form, setForm] = useState<ApplicationSettings>(settings);
   const [saving, setSaving] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosticReport, setDiagnosticReport] = useState<FirebaseAuthDiagnosticReport | null>(null);
 
   useEffect(() => {
     setForm(settings);
   }, [settings]);
+
+  const handleRunDiagnostics = async () => {
+    setDiagnosing(true);
+    try {
+      const report = await diagnoseFirebaseAuthConfig();
+      setDiagnosticReport(report);
+      showToast(
+        report.ok
+          ? 'Verifikasi Firebase Auth & Authorized Domains lolos'
+          : 'Ditemukan ketidaksesuaian konfigurasi Firebase Auth',
+        report.ok ? 'success' : 'error'
+      );
+    } catch (err) {
+      showToast(
+        'Gagal menjalankan diagnostik Firebase',
+        'error',
+        err instanceof Error ? err.message : undefined
+      );
+    } finally {
+      setDiagnosing(false);
+    }
+  };
 
   const handleLogoUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -230,20 +258,111 @@ export function SettingsPage() {
       </form>
 
       {/* Firebase & Vercel Info Card */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-3 text-xs">
-        <h2 className="text-sm font-semibold flex items-center gap-2">
-          <Database className="w-4 h-4 text-emerald-600" /> Integrasi Firebase &amp; Kesiapan Vercel
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <Database className="w-4 h-4 text-emerald-600" /> Integrasi Firebase &amp; Kesiapan Vercel
+          </h2>
+          <button
+            type="button"
+            onClick={handleRunDiagnostics}
+            disabled={diagnosing}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold text-xs disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${diagnosing ? 'animate-spin' : ''}`} />
+            {diagnosing ? 'Memeriksa...' : 'Verifikasi Konfigurasi Auth'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             <p className="text-slate-500">Firebase Project ID</p>
-            <p className="font-mono font-semibold mt-0.5">{firebaseProjectId}</p>
+            <p className="font-mono font-semibold mt-0.5 truncate">{firebaseProjectId}</p>
+          </div>
+          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+            <p className="text-slate-500">Auth Domain</p>
+            <p className="font-mono font-semibold mt-0.5 truncate">{firebaseAuthDomain}</p>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
             <p className="text-slate-500">Firestore Database ID</p>
-            <p className="font-mono font-semibold mt-0.5">{firebaseDatabaseId}</p>
+            <p className="font-mono font-semibold mt-0.5 truncate">{firebaseDatabaseId}</p>
           </div>
         </div>
+
+        {diagnosticReport && (
+          <div
+            className={`rounded-xl border p-4 space-y-3 ${
+              diagnosticReport.ok
+                ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30'
+                : 'border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold flex items-center gap-1.5">
+                {diagnosticReport.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600" />
+                )}
+                {diagnosticReport.ok
+                  ? 'Injeksi apiKey, appId & Authorized Domains Terverifikasi'
+                  : 'Terdeteksi Masalah Konfigurasi Firebase Auth'}
+              </p>
+              <span className="font-mono text-[11px] text-slate-500">
+                Sumber: {diagnosticReport.initialization.environmentStatus}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800">
+                <p className="text-slate-500">Injeksi apiKey &amp; appId</p>
+                <p className="font-mono mt-0.5">
+                  apiKey: {diagnosticReport.maskedApiKey} (
+                  {diagnosticReport.initialization.apiKeyInjected ? 'valid' : 'gagal'})
+                </p>
+                <p className="font-mono mt-0.5">
+                  appId: {diagnosticReport.maskedAppId} (
+                  {diagnosticReport.initialization.appIdInjected ? 'valid' : 'gagal'})
+                </p>
+              </div>
+              <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800">
+                <p className="text-slate-500">Cocok dengan Authorized Domains</p>
+                <p className="mt-0.5">
+                  authDomain ({diagnosticReport.authDomain}):{' '}
+                  <span className="font-semibold">
+                    {diagnosticReport.remoteVerification.authDomainMatchesAuthorizedDomains === true
+                      ? 'Terdaftar'
+                      : diagnosticReport.remoteVerification.authDomainMatchesAuthorizedDomains === false
+                        ? 'Tidak Terdaftar'
+                        : 'Tidak Diperiksa'}
+                  </span>
+                </p>
+                <p className="mt-0.5">
+                  Host saat ini ({diagnosticReport.currentHostname}):{' '}
+                  <span className="font-semibold">
+                    {diagnosticReport.remoteVerification.currentHostnameMatchesAuthorizedDomains === true
+                      ? 'Terdaftar'
+                      : diagnosticReport.remoteVerification.currentHostnameMatchesAuthorizedDomains === false
+                        ? 'Belum Terdaftar'
+                        : 'Tidak Diperiksa'}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {(diagnosticReport.errors.length > 0 || diagnosticReport.warnings.length > 0) && (
+              <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-700 dark:text-slate-200">
+                {diagnosticReport.errors.map((errMsg, idx) => (
+                  <li key={`err-${idx}`}>{errMsg}</li>
+                ))}
+                {diagnosticReport.warnings.map((warnMsg, idx) => (
+                  <li key={`warn-${idx}`}>{warnMsg}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <p className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 pt-1">
           <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
           Aturan keamanan Firestore (RBAC &amp; isolasi kunci soal) dan konfigurasi SPA Vercel (<code>vercel.json</code>) telah aktif.

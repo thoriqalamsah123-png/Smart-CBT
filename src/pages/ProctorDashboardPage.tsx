@@ -5,7 +5,6 @@ import {
   doc,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -13,6 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { fetchExams, logActivity } from '../services/firestoreService';
@@ -32,25 +32,40 @@ export function ProctorDashboardPage() {
   const [reportStudentId, setReportStudentId] = useState('');
 
   useEffect(() => {
-    fetchExams(true).then((list) => {
-      setExams(list);
-      if (list.length) setSelectedExamId(list[0].id);
-    });
+    fetchExams(true)
+      .then((list) => {
+        setExams(list);
+        if (list.length) setSelectedExamId(list[0].id);
+      })
+      .catch((err) => {
+        showToast('Gagal memuat daftar ujian', 'error', formatFirestoreErrorMessage(err));
+      });
   }, []);
 
   useEffect(() => {
     if (!authReady || !profile || !selectedExamId) return;
 
+    const toMillis = (ts: unknown): number => {
+      if (!ts || typeof ts !== 'object') return 0;
+      if ('toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+        return (ts as { toMillis: () => number }).toMillis();
+      }
+      if ('seconds' in ts) return Number((ts as { seconds: number }).seconds) * 1000;
+      return 0;
+    };
+
     const sessQ = query(
       collection(db, 'exam_sessions'),
       where('examId', '==', selectedExamId),
-      orderBy('updatedAt', 'desc'),
       limit(150)
     );
     const unsubSess = onSnapshot(
       sessQ,
       (snap) => {
-        setSessions(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) })));
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }))
+          .sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
+        setSessions(list);
       },
       (err) => console.warn('Proctor session stream:', err.message)
     );
@@ -58,15 +73,15 @@ export function ProctorDashboardPage() {
     const incQ = query(
       collection(db, 'proctor_incidents'),
       where('examId', '==', selectedExamId),
-      orderBy('createdAt', 'desc'),
       limit(60)
     );
     const unsubInc = onSnapshot(
       incQ,
       (snap) => {
-        setIncidents(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ProctorIncidentItem, 'id'>) }))
-        );
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ProctorIncidentItem, 'id'>) }))
+          .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+        setIncidents(list);
       },
       (err) => console.warn('Incident stream:', err.message)
     );
@@ -101,7 +116,7 @@ export function ProctorDashboardPage() {
       });
       showToast(`Tambahan waktu +${minutes} menit diberikan kepada ${session.userName}`, 'success');
     } catch (err) {
-      showToast('Gagal menambah waktu', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menambah waktu', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -129,7 +144,7 @@ export function ProctorDashboardPage() {
       setReportText('');
       showToast('Laporan kendala pengawas tersimpan', 'success');
     } catch (err) {
-      showToast('Gagal menyimpan laporan', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan laporan', 'error', formatFirestoreErrorMessage(err));
     }
   };
 

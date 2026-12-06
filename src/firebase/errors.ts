@@ -51,3 +51,18 @@ export function handleFirestoreError(
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
+
+export function formatFirestoreErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  if (!raw) return 'Terjadi kesalahan saat mengakses database.';
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (parsed && typeof parsed.error === 'string') {
+      const target = parsed.path ? ` (${parsed.path})` : '';
+      return `${parsed.error}${target}`;
+    }
+  } catch {
+    // Plain error message
+  }
+  return raw;
+}

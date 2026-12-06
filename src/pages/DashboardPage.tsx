@@ -102,14 +102,26 @@ export function DashboardPage() {
       : query(
           collection(db, 'exam_sessions'),
           where('userId', '==', profile.uid),
-          orderBy('updatedAt', 'desc'),
           limit(20)
         );
+
+    const toMillis = (ts: unknown): number => {
+      if (!ts || typeof ts !== 'object') return 0;
+      if ('toMillis' in ts && typeof (ts as { toMillis: () => number }).toMillis === 'function') {
+        return (ts as { toMillis: () => number }).toMillis();
+      }
+      if ('seconds' in ts) return Number((ts as { seconds: number }).seconds) * 1000;
+      return 0;
+    };
 
     const unsubSessions = onSnapshot(
       sessionQuery,
       (snap) => {
-        setSessions(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) })));
+        const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }));
+        if (!isStaff) {
+          list.sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
+        }
+        setSessions(list);
       },
       (err) => console.warn('Session listener:', err.message)
     );

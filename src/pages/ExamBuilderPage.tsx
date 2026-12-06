@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, Check, Eye, Plus, Shuffle, Trash2 } from 'lucide-react';
 import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useToast } from '../context/ToastContext';
@@ -79,21 +80,50 @@ export function ExamBuilderPage() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [eList, sList, cList, qList, uRes] = await Promise.all([
-        fetchExams(true),
-        fetchSubjects(),
-        fetchClasses(),
-        fetchQuestions({ limitCount: 200 }),
-        fetchUsersPaginated({ roleFilter: 'pengawas', limitCount: 50 }),
-      ]);
-      setExams(eList);
-      setSubjects(sList);
-      setClasses(cList);
-      setQuestions(qList.filter((q) => q.status === 'active'));
-      setSupervisors(uRes.items);
-      if (sList.length && !subjectId) setSubjectId(sList[0].id);
-    } catch (err) {
-      showToast('Gagal memuat data ujian', 'error', err instanceof Error ? err.message : undefined);
+      const [examsRes, subjectsRes, classesRes, questionsRes, supervisorsRes] =
+        await Promise.allSettled([
+          fetchExams(true),
+          fetchSubjects(),
+          fetchClasses(),
+          fetchQuestions({ limitCount: 200 }),
+          fetchUsersPaginated({ roleFilter: 'pengawas', limitCount: 50 }),
+        ]);
+
+      const failures: string[] = [];
+      if (examsRes.status === 'fulfilled') {
+        setExams(examsRes.value);
+      } else {
+        failures.push(`Ujian: ${formatFirestoreErrorMessage(examsRes.reason)}`);
+      }
+
+      if (subjectsRes.status === 'fulfilled') {
+        setSubjects(subjectsRes.value);
+        if (subjectsRes.value.length && !subjectId) setSubjectId(subjectsRes.value[0].id);
+      } else {
+        failures.push(`Mata pelajaran: ${formatFirestoreErrorMessage(subjectsRes.reason)}`);
+      }
+
+      if (classesRes.status === 'fulfilled') {
+        setClasses(classesRes.value);
+      } else {
+        failures.push(`Kelas: ${formatFirestoreErrorMessage(classesRes.reason)}`);
+      }
+
+      if (questionsRes.status === 'fulfilled') {
+        setQuestions(questionsRes.value.filter((q) => q.status === 'active'));
+      } else {
+        failures.push(`Soal: ${formatFirestoreErrorMessage(questionsRes.reason)}`);
+      }
+
+      if (supervisorsRes.status === 'fulfilled') {
+        setSupervisors(supervisorsRes.value.items);
+      } else {
+        failures.push(`Pengawas: ${formatFirestoreErrorMessage(supervisorsRes.reason)}`);
+      }
+
+      if (failures.length > 0) {
+        showToast('Sebagian data ujian gagal dimuat', 'error', failures[0]);
+      }
     } finally {
       setLoading(false);
     }
@@ -294,7 +324,7 @@ export function ExamBuilderPage() {
       setSelectedQuestionIds(new Set());
       await loadAll();
     } catch (err) {
-      showToast('Gagal menyimpan ujian', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan ujian', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -313,7 +343,7 @@ export function ExamBuilderPage() {
         prev.map((item) => (item.id === exam.id ? { ...item, status: nextStatus } : item))
       );
     } catch (err) {
-      showToast('Gagal mengubah status', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal mengubah status', 'error', formatFirestoreErrorMessage(err));
     }
   };
 

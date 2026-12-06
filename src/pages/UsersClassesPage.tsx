@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { auth } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -92,16 +93,34 @@ export function UsersClassesPage() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [uRes, clsList, subjList] = await Promise.all([
+      const [usersRes, classesRes, subjectsRes] = await Promise.allSettled([
         fetchUsersPaginated({ limitCount: 150 }),
         fetchClasses(),
         fetchSubjects(),
       ]);
-      setUsers(uRes.items);
-      setClasses(clsList);
-      setSubjects(subjList);
-    } catch (err) {
-      showToast('Gagal memuat data', 'error', err instanceof Error ? err.message : undefined);
+
+      const failures: string[] = [];
+      if (usersRes.status === 'fulfilled') {
+        setUsers(usersRes.value.items);
+      } else {
+        failures.push(`Pengguna: ${formatFirestoreErrorMessage(usersRes.reason)}`);
+      }
+
+      if (classesRes.status === 'fulfilled') {
+        setClasses(classesRes.value);
+      } else {
+        failures.push(`Kelas: ${formatFirestoreErrorMessage(classesRes.reason)}`);
+      }
+
+      if (subjectsRes.status === 'fulfilled') {
+        setSubjects(subjectsRes.value);
+      } else {
+        failures.push(`Mata pelajaran: ${formatFirestoreErrorMessage(subjectsRes.reason)}`);
+      }
+
+      if (failures.length > 0) {
+        showToast('Sebagian data gagal dimuat', 'error', failures[0]);
+      }
     } finally {
       setLoading(false);
     }
@@ -148,7 +167,7 @@ export function UsersClassesPage() {
       setNewNisNisn('');
       await loadAll();
     } catch (err) {
-      showToast('Gagal membuat akun', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal membuat akun', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSavingUser(false);
     }
@@ -232,7 +251,7 @@ export function UsersClassesPage() {
       setBatchModalOpen(false);
       await loadAll();
     } catch (err) {
-      showToast('Gagal generate akun massal', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal generate akun massal', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSavingUser(false);
     }
@@ -251,7 +270,7 @@ export function UsersClassesPage() {
         prev.map((item) => (item.uid === u.uid ? { ...item, status: nextStatus } : item))
       );
     } catch (err) {
-      showToast('Gagal mengubah status', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal mengubah status', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -266,7 +285,7 @@ export function UsersClassesPage() {
       showToast('Role pengguna diperbarui', 'success');
       setUsers((prev) => prev.map((item) => (item.uid === u.uid ? { ...item, role: nextRole } : item)));
     } catch (err) {
-      showToast('Gagal mengubah role', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal mengubah role', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -298,7 +317,7 @@ export function UsersClassesPage() {
       setHomeroom('');
       await loadAll();
     } catch (err) {
-      showToast('Gagal menyimpan kelas', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan kelas', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -320,7 +339,7 @@ export function UsersClassesPage() {
       setSubjDesc('');
       await loadAll();
     } catch (err) {
-      showToast('Gagal menyimpan mata pelajaran', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan mata pelajaran', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -976,7 +995,7 @@ export function UsersClassesPage() {
             setConfirmDelete(null);
             await loadAll();
           } catch (err) {
-            showToast('Gagal menghapus', 'error', err instanceof Error ? err.message : undefined);
+            showToast('Gagal menghapus', 'error', formatFirestoreErrorMessage(err));
           }
         }}
       />

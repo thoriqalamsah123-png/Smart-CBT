@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Clock, KeyRound, Play, RotateCcw, ShieldCheck } from 'lucide-react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { fetchExams } from '../services/firestoreService';
@@ -51,7 +52,7 @@ export function ExamListPage() {
           sessSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }))
         );
       } catch (err) {
-        showToast('Gagal memuat ujian', 'error', err instanceof Error ? err.message : undefined);
+        showToast('Gagal memuat ujian', 'error', formatFirestoreErrorMessage(err));
       } finally {
         setLoading(false);
       }

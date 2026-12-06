@@ -10,6 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -102,18 +103,36 @@ export function QuestionBankPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [bList, sList, qList] = await Promise.all([
+      const [banksRes, subjectsRes, questionsRes] = await Promise.allSettled([
         fetchQuestionBanks(),
         fetchSubjects(),
         fetchQuestions({ limitCount: 200 }),
       ]);
-      setBanks(bList);
-      setSubjects(sList);
-      setQuestions(qList);
-      if (bList.length && !qBankId) setQBankId(bList[0].id);
-      if (sList.length && !bankSubjectId) setBankSubjectId(sList[0].id);
-    } catch (err) {
-      showToast('Gagal memuat bank soal', 'error', err instanceof Error ? err.message : undefined);
+
+      const failures: string[] = [];
+      if (banksRes.status === 'fulfilled') {
+        setBanks(banksRes.value);
+        if (banksRes.value.length && !qBankId) setQBankId(banksRes.value[0].id);
+      } else {
+        failures.push(`Bank soal: ${formatFirestoreErrorMessage(banksRes.reason)}`);
+      }
+
+      if (subjectsRes.status === 'fulfilled') {
+        setSubjects(subjectsRes.value);
+        if (subjectsRes.value.length && !bankSubjectId) setBankSubjectId(subjectsRes.value[0].id);
+      } else {
+        failures.push(`Mata pelajaran: ${formatFirestoreErrorMessage(subjectsRes.reason)}`);
+      }
+
+      if (questionsRes.status === 'fulfilled') {
+        setQuestions(questionsRes.value);
+      } else {
+        failures.push(`Daftar soal: ${formatFirestoreErrorMessage(questionsRes.reason)}`);
+      }
+
+      if (failures.length > 0) {
+        showToast('Sebagian data bank soal gagal dimuat', 'error', failures[0]);
+      }
     } finally {
       setLoading(false);
     }
@@ -233,7 +252,7 @@ export function QuestionBankPage() {
       setSelectedBankId(id);
       await loadData();
     } catch (err) {
-      showToast('Gagal membuat bank soal', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal membuat bank soal', 'error', formatFirestoreErrorMessage(err));
     }
   };
 
@@ -335,7 +354,7 @@ export function QuestionBankPage() {
       setEditorOpen(false);
       await loadData();
     } catch (err) {
-      showToast('Gagal menyimpan soal', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan soal', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSavingQuestion(false);
     }
@@ -372,7 +391,7 @@ export function QuestionBankPage() {
       showToast('Soal berhasil diduplikasi', 'success');
       await loadData();
     } catch (err) {
-      showToast('Gagal menduplikasi', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menduplikasi', 'error', formatFirestoreErrorMessage(err));
     }
   };
 

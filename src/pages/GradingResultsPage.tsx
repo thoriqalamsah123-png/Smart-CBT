@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import { useToast } from '../context/ToastContext';
@@ -83,7 +84,7 @@ export function GradingResultsPage() {
         }
       }
     } catch (err) {
-      showToast('Gagal memuat hasil ujian', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal memuat hasil ujian', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setLoading(false);
     }
@@ -106,7 +107,7 @@ export function GradingResultsPage() {
       );
       await loadData();
     } catch (err) {
-      showToast('Gagal menjalankan penilaian', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menjalankan penilaian', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setGradingRunning(false);
     }
@@ -191,7 +192,7 @@ export function GradingResultsPage() {
       setInspectResult(null);
       await loadData();
     } catch (err) {
-      showToast('Gagal menyimpan koreksi', 'error', err instanceof Error ? err.message : undefined);
+      showToast('Gagal menyimpan koreksi', 'error', formatFirestoreErrorMessage(err));
     } finally {
       setSavingReview(false);
     }
