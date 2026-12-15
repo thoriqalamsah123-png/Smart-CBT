@@ -17,9 +17,9 @@ import { useBranding } from '../context/BrandingContext';
 import { useToast } from '../context/ToastContext';
 import {
   createNotificationBroadcast,
-  fetchExamResults,
-  fetchExams,
   logActivity,
+  subscribeExamResults,
+  subscribeExams,
 } from '../services/firestoreService';
 import { refreshExamLeaderboard, runAutoGradingForExam } from '../services/gradingService';
 import {
@@ -30,7 +30,7 @@ import {
 import type { ExamConfig, ExamResult, QuestionBreakdownItem } from '../types';
 
 export function GradingResultsPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { settings } = useBranding();
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
@@ -57,42 +57,54 @@ export function GradingResultsPage() {
     ? ['super_admin', 'admin', 'guru'].includes(profile.role)
     : false;
 
-  const loadData = async () => {
-    if (!profile) return;
-    setLoading(true);
-    try {
-      const eList = await fetchExams(isTeacherOrAdmin);
-      setExams(eList);
-      const targetId = selectedExamId || eList[0]?.id || '';
-      if (!selectedExamId && targetId) setSelectedExamId(targetId);
-
-      const resList = isTeacherOrAdmin
-        ? await fetchExamResults(targetId ? { examId: targetId } : {})
-        : await fetchExamResults({ userId: profile.uid, publishedOnly: true });
-
-      setResults(resList.sort((a, b) => b.totalScore - a.totalScore));
-
-      // Load practice solutions if student finished and exam allows answer review
-      if (!isTeacherOrAdmin && targetId) {
-        try {
-          const solSnap = await getDoc(doc(db, 'practice_solutions', targetId));
-          if (solSnap.exists()) {
-            setSolutions(solSnap.data().solutions || {});
-          }
-        } catch {
-          setSolutions({});
-        }
-      }
-    } catch (err) {
-      showToast('Gagal memuat hasil ujian', 'error', formatFirestoreErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
+  useEffect(() => {
+    if (!authReady || !profile) return;
+    return subscribeExams(
+      isTeacherOrAdmin,
+      (eList) => {
+        setExams(eList);
+        setSelectedExamId((prev) =>
+          prev && eList.some((e) => e.id === prev) ? prev : eList[0]?.id || ''
+        );
+      },
+      (msg) => showToast('Gagal memuat daftar ujian', 'error', msg)
+    );
+  }, [authReady, profile, isTeacherOrAdmin]);
 
   useEffect(() => {
-    loadData();
-  }, [profile, selectedExamId]);
+    if (!authReady || !profile) return;
+    setLoading(true);
+
+    const unsubResults = subscribeExamResults(
+      isTeacherOrAdmin
+        ? selectedExamId
+          ? { examId: selectedExamId }
+          : {}
+        : { userId: profile.uid, publishedOnly: true },
+      (resList) => {
+        setResults(resList);
+        setLoading(false);
+      },
+      (msg) => {
+        showToast('Gagal memuat hasil ujian', 'error', msg);
+        setLoading(false);
+      }
+    );
+
+    if (!isTeacherOrAdmin && selectedExamId) {
+      getDoc(doc(db, 'practice_solutions', selectedExamId))
+        .then((solSnap) => {
+          setSolutions(solSnap.exists() ? solSnap.data().solutions || {} : {});
+        })
+        .catch(() => setSolutions({}));
+    } else {
+      setSolutions({});
+    }
+
+    return () => {
+      unsubResults();
+    };
+  }, [authReady, profile, selectedExamId, isTeacherOrAdmin]);
 
   const selectedExam = exams.find((e) => e.id === selectedExamId);
 
@@ -105,7 +117,6 @@ export function GradingResultsPage() {
         `Penilaian otomatis selesai (${res.processed} peserta diproses, ${res.pendingEssays} menunggu koreksi uraian)`,
         'success'
       );
-      await loadData();
     } catch (err) {
       showToast('Gagal menjalankan penilaian', 'error', formatFirestoreErrorMessage(err));
     } finally {
@@ -190,7 +201,6 @@ export function GradingResultsPage() {
 
       showToast('Koreksi & nilai akhir berhasil disimpan', 'success');
       setInspectResult(null);
-      await loadData();
     } catch (err) {
       showToast('Gagal menyimpan koreksi', 'error', formatFirestoreErrorMessage(err));
     } finally {
@@ -221,7 +231,6 @@ export function GradingResultsPage() {
       createdBy: profile.uid,
     });
     showToast(`${readyResults.length} hasil ujian dipublikasikan`, 'success');
-    await loadData();
   };
 
   // Statistics & Item Difficulty Analysis

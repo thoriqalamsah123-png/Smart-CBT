@@ -10,6 +10,7 @@ import {
   Eye,
   FileText,
   FileUp,
+  IdCard,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -67,6 +68,12 @@ const NAV_ITEMS: NavEntry[] = [
     label: 'Manajemen Ujian',
     icon: FileText,
     roles: ['super_admin', 'admin', 'guru'],
+  },
+  {
+    to: '/exam-cards',
+    label: 'Kartu Peserta',
+    icon: IdCard,
+    roles: ['super_admin', 'admin', 'guru', 'pengawas', 'peserta'],
   },
   {
     to: '/proctor',

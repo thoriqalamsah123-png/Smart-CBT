@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Check, Eye, Plus, Shuffle, Trash2 } from 'lucide-react';
+import { Calendar, Check, IdCard, Plus, Shuffle, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { formatFirestoreErrorMessage } from '../firebase/errors';
@@ -9,12 +10,12 @@ import { useToast } from '../context/ToastContext';
 import {
   createNotificationBroadcast,
   deleteExamCascade,
-  fetchClasses,
-  fetchExams,
-  fetchQuestions,
-  fetchSubjects,
-  fetchUsersPaginated,
   logActivity,
+  subscribeClasses,
+  subscribeExams,
+  subscribeQuestions,
+  subscribeSubjects,
+  subscribeUsers,
 } from '../services/firestoreService';
 import type {
   ClassGroup,
@@ -30,7 +31,7 @@ import { QUESTION_TYPE_LABELS, generateSafeId, sha256Hex } from '../utils/crypto
 import { ConfirmModal } from '../components/ConfirmModal';
 
 export function ExamBuilderPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { settings } = useBranding();
   const { showToast } = useToast();
 
@@ -57,6 +58,9 @@ export function ExamBuilderPage() {
   const [maxAttempts, setMaxAttempts] = useState(1);
   const [requireToken, setRequireToken] = useState(false);
   const [examToken, setExamToken] = useState('CBT2026');
+  const [roomName, setRoomName] = useState('Ruang Ujian 01');
+  const [roomLocation, setRoomLocation] = useState('Gedung Utama CBT');
+  const [sessionLabel, setSessionLabel] = useState('Sesi 1');
   const [instructions, setInstructions] = useState(
     'Bacalah setiap soal dengan teliti. Jawaban Anda tersimpan otomatis selama koneksi internet stabil.'
   );
@@ -77,61 +81,48 @@ export function ExamBuilderPage() {
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
-  const loadAll = async () => {
-    setLoading(true);
-    try {
-      const [examsRes, subjectsRes, classesRes, questionsRes, supervisorsRes] =
-        await Promise.allSettled([
-          fetchExams(true),
-          fetchSubjects(),
-          fetchClasses(),
-          fetchQuestions({ limitCount: 200 }),
-          fetchUsersPaginated({ roleFilter: 'pengawas', limitCount: 50 }),
-        ]);
-
-      const failures: string[] = [];
-      if (examsRes.status === 'fulfilled') {
-        setExams(examsRes.value);
-      } else {
-        failures.push(`Ujian: ${formatFirestoreErrorMessage(examsRes.reason)}`);
-      }
-
-      if (subjectsRes.status === 'fulfilled') {
-        setSubjects(subjectsRes.value);
-        if (subjectsRes.value.length && !subjectId) setSubjectId(subjectsRes.value[0].id);
-      } else {
-        failures.push(`Mata pelajaran: ${formatFirestoreErrorMessage(subjectsRes.reason)}`);
-      }
-
-      if (classesRes.status === 'fulfilled') {
-        setClasses(classesRes.value);
-      } else {
-        failures.push(`Kelas: ${formatFirestoreErrorMessage(classesRes.reason)}`);
-      }
-
-      if (questionsRes.status === 'fulfilled') {
-        setQuestions(questionsRes.value.filter((q) => q.status === 'active'));
-      } else {
-        failures.push(`Soal: ${formatFirestoreErrorMessage(questionsRes.reason)}`);
-      }
-
-      if (supervisorsRes.status === 'fulfilled') {
-        setSupervisors(supervisorsRes.value.items);
-      } else {
-        failures.push(`Pengawas: ${formatFirestoreErrorMessage(supervisorsRes.reason)}`);
-      }
-
-      if (failures.length > 0) {
-        showToast('Sebagian data ujian gagal dimuat', 'error', failures[0]);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadAll();
-  }, []);
+    if (!authReady || !profile) return;
+    setLoading(true);
+    const unsubs = [
+      subscribeExams(
+        true,
+        (items) => {
+          setExams(items);
+          setLoading(false);
+        },
+        (msg) => {
+          showToast('Gagal memuat ujian', 'error', msg);
+          setLoading(false);
+        }
+      ),
+      subscribeSubjects(
+        (items) => {
+          setSubjects(items);
+          setSubjectId((prev) => prev || items[0]?.id || '');
+        },
+        (msg) => showToast('Gagal memuat mata pelajaran', 'error', msg)
+      ),
+      subscribeClasses(
+        (items) => setClasses(items),
+        (msg) => showToast('Gagal memuat kelas', 'error', msg)
+      ),
+      subscribeQuestions(
+        { limitCount: 200 },
+        (items) => setQuestions(items.filter((q) => q.status === 'active')),
+        (msg) => showToast('Gagal memuat daftar soal', 'error', msg)
+      ),
+      subscribeUsers(
+        { roleFilter: 'pengawas', limitCount: 50 },
+        (items) => setSupervisors(items),
+        (msg) => showToast('Gagal memuat pengawas', 'error', msg)
+      ),
+    ];
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, profile]);
 
   const subjectQuestions = questions.filter((q) => !subjectId || q.subjectId === subjectId);
 
@@ -242,6 +233,9 @@ export function ExamBuilderPage() {
           allowProctorExtraTime,
           hasEssayQuestions: hasEssay,
           totalMaxScore,
+          roomName: roomName.trim() || undefined,
+          roomLocation: roomLocation.trim() || undefined,
+          sessionLabel: sessionLabel.trim() || undefined,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           createdBy: profile.uid,
@@ -286,7 +280,7 @@ export function ExamBuilderPage() {
             examTitle: title.trim(),
             supervisorId: sup.uid,
             supervisorName: sup.displayName,
-            roomName: 'Ruang Utama',
+            roomName: roomName.trim() || 'Ruang Utama',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
             createdBy: profile.uid,
@@ -322,7 +316,6 @@ export function ExamBuilderPage() {
       setFormOpen(false);
       setTitle('');
       setSelectedQuestionIds(new Set());
-      await loadAll();
     } catch (err) {
       showToast('Gagal menyimpan ujian', 'error', formatFirestoreErrorMessage(err));
     } finally {
@@ -359,14 +352,23 @@ export function ExamBuilderPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setFormOpen((p) => !p)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap self-start"
-        >
-          <Plus className="w-4 h-4" />
-          {formOpen ? 'Tutup Form Ujian' : 'Buat Ujian Baru'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <Link
+            to="/exam-cards"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap"
+          >
+            <IdCard className="w-4 h-4 text-emerald-600" />
+            Cetak Kartu Peserta
+          </Link>
+          <button
+            type="button"
+            onClick={() => setFormOpen((p) => !p)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            {formOpen ? 'Tutup Form Ujian' : 'Buat Ujian Baru'}
+          </button>
+        </div>
       </div>
 
       {formOpen && (
@@ -556,6 +558,39 @@ export function ExamBuilderPage() {
                   ))}
                 </select>
               </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Ruang Ujian (Untuk Kartu Peserta)</label>
+              <input
+                type="text"
+                value={roomName}
+                onChange={(e) => setRoomName(e.target.value)}
+                placeholder="Contoh: Ruang Ujian 01 / Lab CBT"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Lokasi / Gedung</label>
+              <input
+                type="text"
+                value={roomLocation}
+                onChange={(e) => setRoomLocation(e.target.value)}
+                placeholder="Contoh: Gedung A Lantai 2"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Sesi / Gelombang</label>
+              <input
+                type="text"
+                value={sessionLabel}
+                onChange={(e) => setSessionLabel(e.target.value)}
+                placeholder="Contoh: Sesi 1"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+              />
             </div>
           </div>
 
@@ -805,6 +840,8 @@ export function ExamBuilderPage() {
                     <p className="text-slate-500">
                       {exam.requireToken ? 'Token Aktif · ' : ''}
                       KKM {exam.passingScore}
+                      {exam.roomName ? ` · ${exam.roomName}` : ''}
+                      {exam.sessionLabel ? ` (${exam.sessionLabel})` : ''}
                     </p>
                   </td>
                   <td className="py-3 px-4 capitalize">
@@ -856,7 +893,6 @@ export function ExamBuilderPage() {
           await deleteExamCascade(deleteId);
           showToast('Ujian berhasil dihapus', 'success');
           setDeleteId(null);
-          await loadAll();
         }}
       />
     </div>

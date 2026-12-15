@@ -225,6 +225,9 @@ export interface ExamConfig {
   allowProctorExtraTime?: boolean;
   hasEssayQuestions?: boolean;
   totalMaxScore?: number;
+  roomName?: string;
+  roomLocation?: string;
+  sessionLabel?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   createdBy: string;

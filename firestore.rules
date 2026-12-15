@@ -101,8 +101,8 @@ service cloud.firestore {
         && data.institutionName is string && data.institutionName.size() >= 1 && data.institutionName.size() <= 150
         && isOptionalString(data, 'description', 500)
         && data.primaryColor is string && data.primaryColor.size() == 7 && data.primaryColor.matches('^#[0-9a-fA-F]{6}$')
-        && isOptionalString(data, 'logoUrl', 2000)
-        && isOptionalString(data, 'faviconUrl', 2000)
+        && isOptionalString(data, 'logoUrl', 80000)
+        && isOptionalString(data, 'faviconUrl', 80000)
         && data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30
         && data.semester in ['Ganjil', 'Genap']
         && isOptionalString(data, 'examPeriod', 100)
@@ -246,6 +246,7 @@ service cloud.firestore {
           'tokenHash', 'requirePassword', 'passwordHash', 'instructions', 'status',
           'publishResults', 'showRanking', 'showAnswersAfterSubmit', 'tabSwitchTolerance',
           'allowProctorExtraTime', 'hasEssayQuestions', 'totalMaxScore',
+          'roomName', 'roomLocation', 'sessionLabel',
           'createdAt', 'updatedAt', 'createdBy'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
@@ -280,6 +281,9 @@ service cloud.firestore {
         && isOptionalBool(data, 'allowProctorExtraTime')
         && isOptionalBool(data, 'hasEssayQuestions')
         && isOptionalNumber(data, 'totalMaxScore')
+        && isOptionalString(data, 'roomName', 100)
+        && isOptionalString(data, 'roomLocation', 150)
+        && isOptionalString(data, 'sessionLabel', 80)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.createdBy is string && data.createdBy.size() <= 128;

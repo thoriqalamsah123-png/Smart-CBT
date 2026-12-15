@@ -7,12 +7,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
-  collection,
   doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
   serverTimestamp,
   setDoc,
   writeBatch,
@@ -31,6 +26,10 @@ import {
   fetchSubjects,
   fetchUsersPaginated,
   logActivity,
+  subscribeBackups,
+  subscribeExamResults,
+  subscribeExams,
+  type BackupRecordItem,
 } from '../services/firestoreService';
 import {
   exportQuestionsToExcel,
@@ -42,24 +41,14 @@ import type { ExamConfig, ExamResult } from '../types';
 import { formatDateTimeId, generateSafeId } from '../utils/crypto';
 import { ConfirmModal } from '../components/ConfirmModal';
 
-interface BackupHistoryItem {
-  id: string;
-  actionType: 'export' | 'restore';
-  scope: string;
-  itemCount: number;
-  notes?: string;
-  createdByName?: string;
-  createdAt?: unknown;
-}
-
 export function ReportsBackupPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { settings } = useBranding();
   const { showToast } = useToast();
 
   const [exams, setExams] = useState<ExamConfig[]>([]);
   const [results, setResults] = useState<ExamResult[]>([]);
-  const [backupLogs, setBackupLogs] = useState<BackupHistoryItem[]>([]);
+  const [backupLogs, setBackupLogs] = useState<BackupRecordItem[]>([]);
   const [selectedExamId, setSelectedExamId] = useState('all');
   const [reportFilter, setReportFilter] = useState<'all' | 'passed' | 'failed'>('all');
 
@@ -72,50 +61,34 @@ export function ReportsBackupPage() {
 
   const isSuperAdmin = profile?.role === 'super_admin';
 
-  const loadAll = async () => {
-    try {
-      const [examsRes, resultsRes] = await Promise.allSettled([
-        fetchExams(true),
-        fetchExamResults({}),
-      ]);
-      const failures: string[] = [];
-
-      if (examsRes.status === 'fulfilled') {
-        setExams(examsRes.value);
-      } else {
-        failures.push(formatFirestoreErrorMessage(examsRes.reason));
-      }
-
-      if (resultsRes.status === 'fulfilled') {
-        setResults(resultsRes.value);
-      } else {
-        failures.push(formatFirestoreErrorMessage(resultsRes.reason));
-      }
-
-      if (isSuperAdmin) {
-        try {
-          const bSnap = await getDocs(
-            query(collection(db, 'backups'), orderBy('createdAt', 'desc'), limit(20))
-          );
-          setBackupLogs(
-            bSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BackupHistoryItem, 'id'>) }))
-          );
-        } catch (err) {
-          failures.push(formatFirestoreErrorMessage(err));
-        }
-      }
-
-      if (failures.length > 0) {
-        showToast('Sebagian data laporan gagal dimuat', 'error', failures[0]);
-      }
-    } catch (err) {
-      showToast('Gagal memuat laporan', 'error', formatFirestoreErrorMessage(err));
-    }
-  };
-
   useEffect(() => {
-    loadAll();
-  }, [isSuperAdmin]);
+    if (!authReady || !profile) return;
+    const unsubs = [
+      subscribeExams(
+        true,
+        (items) => setExams(items),
+        (msg) => showToast('Gagal memuat daftar ujian', 'error', msg)
+      ),
+      subscribeExamResults(
+        {},
+        (items) => setResults(items),
+        (msg) => showToast('Gagal memuat hasil ujian', 'error', msg)
+      ),
+    ];
+
+    if (isSuperAdmin) {
+      unsubs.push(
+        subscribeBackups(
+          (items) => setBackupLogs(items),
+          (msg) => showToast('Gagal memuat riwayat backup', 'error', msg)
+        )
+      );
+    }
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, profile, isSuperAdmin]);
 
   const filteredResults = results.filter((r) => {
     const matchExam = selectedExamId === 'all' || r.examId === selectedExamId;
@@ -190,7 +163,6 @@ export function ReportsBackupPage() {
         details: `${itemCount} dokumen diekspor`,
       });
       showToast(`Backup selesai (${itemCount} dokumen)`, 'success');
-      await loadAll();
     } catch (err) {
       showToast('Gagal mengekspor backup', 'error', formatFirestoreErrorMessage(err));
     }
@@ -265,7 +237,6 @@ export function ReportsBackupPage() {
 
       showToast(`${restored} data berhasil direstore secara aman (non-destruktif)`, 'success');
       setPendingRestore(null);
-      await loadAll();
     } catch (err) {
       showToast('Restore gagal', 'error', formatFirestoreErrorMessage(err));
     } finally {

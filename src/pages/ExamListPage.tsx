@@ -1,17 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Clock, KeyRound, Play, RotateCcw, ShieldCheck } from 'lucide-react';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { Link, useNavigate } from 'react-router-dom';
+import { Clock, IdCard, KeyRound, MapPin, Play, RotateCcw, ShieldCheck } from 'lucide-react';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { formatFirestoreErrorMessage } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { fetchExams } from '../services/firestoreService';
+import { subscribeExams } from '../services/firestoreService';
 import type { ExamConfig, ExamSession } from '../types';
 import { formatDateTimeId, sha256Hex } from '../utils/crypto';
 
 export function ExamListPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -26,11 +26,12 @@ export function ExamListPage() {
   const isStaff = profile ? ['super_admin', 'admin', 'guru', 'pengawas'].includes(profile.role) : false;
 
   useEffect(() => {
-    if (!profile) return;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const list = await fetchExams(isStaff);
+    if (!authReady || !profile) return;
+    setLoading(true);
+
+    const unsubExams = subscribeExams(
+      isStaff,
+      (list) => {
         const filtered = isStaff
           ? list
           : list.filter(
@@ -40,25 +41,36 @@ export function ExamListPage() {
                   (profile.classId && e.targetClassIds.includes(profile.classId)))
             );
         setExams(filtered);
-
-        const sessSnap = await getDocs(
-          query(
-            collection(db, 'exam_sessions'),
-            where('userId', '==', profile.uid),
-            limit(50)
-          )
-        );
-        setSessions(
-          sessSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }))
-        );
-      } catch (err) {
-        showToast('Gagal memuat ujian', 'error', formatFirestoreErrorMessage(err));
-      } finally {
+        setLoading(false);
+      },
+      (msg) => {
+        showToast('Gagal memuat ujian', 'error', msg);
         setLoading(false);
       }
+    );
+
+    const sessQuery = query(
+      collection(db, 'exam_sessions'),
+      where('userId', '==', profile.uid),
+      limit(50)
+    );
+    const unsubSessions = onSnapshot(
+      sessQuery,
+      (snap) => {
+        setSessions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSession, 'id'>) }))
+        );
+      },
+      (err) => {
+        showToast('Gagal memantau sesi ujian', 'error', formatFirestoreErrorMessage(err));
+      }
+    );
+
+    return () => {
+      unsubExams();
+      unsubSessions();
     };
-    load();
-  }, [profile, isStaff]);
+  }, [authReady, profile, isStaff]);
 
   const handleEnterExam = (exam: ExamConfig) => {
     const activeSession = sessions.find(
@@ -108,11 +120,20 @@ export function ExamListPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight">Daftar Ujian &amp; Try Out</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-          Pilih jadwal ujian atau latihan mandiri yang tersedia untuk akun Anda.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight">Daftar Ujian &amp; Try Out</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Pilih jadwal ujian atau latihan mandiri yang tersedia untuk akun Anda.
+          </p>
+        </div>
+        <Link
+          to="/exam-cards"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold self-start whitespace-nowrap"
+        >
+          <IdCard className="w-4 h-4 text-emerald-600" />
+          Kartu Peserta &amp; QR
+        </Link>
       </div>
 
       {loading ? (
@@ -163,6 +184,14 @@ export function ExamListPage() {
                     <p className="mt-3 text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5 tabular-nums">
                       <Clock className="w-3.5 h-3.5 text-amber-600" />
                       {formatDateTimeId(exam.startTime)}
+                    </p>
+                  )}
+
+                  {exam.roomName && (
+                    <p className="mt-1.5 text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                      {exam.roomName}
+                      {exam.sessionLabel ? ` · ${exam.sessionLabel}` : ''}
                     </p>
                   )}
 

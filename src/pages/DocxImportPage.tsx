@@ -13,15 +13,15 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
   batchCreateQuestions,
-  fetchQuestionBanks,
   logActivity,
+  subscribeQuestionBanks,
 } from '../services/firestoreService';
 import { downloadOfficialDocxTemplate, parseDocxQuestions } from '../services/docxService';
 import type { DocxParseItem, DocxParseReport, QuestionBank, QuestionType } from '../types';
 import { QUESTION_TYPE_LABELS } from '../utils/crypto';
 
 export function DocxImportPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { showToast } = useToast();
 
   const [banks, setBanks] = useState<QuestionBank[]>([]);
@@ -33,15 +33,15 @@ export function DocxImportPage() {
   const [fileName, setFileName] = useState('');
 
   useEffect(() => {
-    fetchQuestionBanks()
-      .then((list) => {
+    if (!authReady || !profile) return;
+    return subscribeQuestionBanks(
+      (list) => {
         setBanks(list);
-        if (list.length) setTargetBankId(list[0].id);
-      })
-      .catch((err) => {
-        showToast('Gagal memuat bank soal', 'error', formatFirestoreErrorMessage(err));
-      });
-  }, []);
+        setTargetBankId((prev) => prev || list[0]?.id || '');
+      },
+      (msg) => showToast('Gagal memuat bank soal', 'error', msg)
+    );
+  }, [authReady, profile]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

@@ -15,11 +15,11 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
   deleteQuestion,
-  fetchQuestionBanks,
-  fetchQuestions,
-  fetchSubjects,
   saveQuestion,
   saveQuestionBank,
+  subscribeQuestionBanks,
+  subscribeQuestions,
+  subscribeSubjects,
   uploadMediaFile,
 } from '../services/firestoreService';
 import { exportQuestionsToExcel } from '../services/exportService';
@@ -45,7 +45,7 @@ const DEFAULT_OPTIONS: QuestionOption[] = [
 ];
 
 export function QuestionBankPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { showToast } = useToast();
 
   const [banks, setBanks] = useState<QuestionBank[]>([]);
@@ -100,47 +100,41 @@ export function QuestionBankPage() {
   const [previewItem, setPreviewItem] = useState<QuestionItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const [banksRes, subjectsRes, questionsRes] = await Promise.allSettled([
-        fetchQuestionBanks(),
-        fetchSubjects(),
-        fetchQuestions({ limitCount: 200 }),
-      ]);
-
-      const failures: string[] = [];
-      if (banksRes.status === 'fulfilled') {
-        setBanks(banksRes.value);
-        if (banksRes.value.length && !qBankId) setQBankId(banksRes.value[0].id);
-      } else {
-        failures.push(`Bank soal: ${formatFirestoreErrorMessage(banksRes.reason)}`);
-      }
-
-      if (subjectsRes.status === 'fulfilled') {
-        setSubjects(subjectsRes.value);
-        if (subjectsRes.value.length && !bankSubjectId) setBankSubjectId(subjectsRes.value[0].id);
-      } else {
-        failures.push(`Mata pelajaran: ${formatFirestoreErrorMessage(subjectsRes.reason)}`);
-      }
-
-      if (questionsRes.status === 'fulfilled') {
-        setQuestions(questionsRes.value);
-      } else {
-        failures.push(`Daftar soal: ${formatFirestoreErrorMessage(questionsRes.reason)}`);
-      }
-
-      if (failures.length > 0) {
-        showToast('Sebagian data bank soal gagal dimuat', 'error', failures[0]);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadData();
-  }, []);
+    if (!authReady || !profile) return;
+    setLoading(true);
+    const unsubs = [
+      subscribeQuestionBanks(
+        (items) => {
+          setBanks(items);
+          setQBankId((prev) => prev || items[0]?.id || '');
+        },
+        (msg) => showToast('Gagal memuat wadah bank soal', 'error', msg)
+      ),
+      subscribeSubjects(
+        (items) => {
+          setSubjects(items);
+          setBankSubjectId((prev) => prev || items[0]?.id || '');
+        },
+        (msg) => showToast('Gagal memuat mata pelajaran', 'error', msg)
+      ),
+      subscribeQuestions(
+        { limitCount: 200 },
+        (items) => {
+          setQuestions(items);
+          setLoading(false);
+        },
+        (msg) => {
+          showToast('Gagal memuat daftar soal', 'error', msg);
+          setLoading(false);
+        }
+      ),
+    ];
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, profile]);
 
   const openNewQuestion = () => {
     if (!banks.length) {
@@ -250,7 +244,6 @@ export function QuestionBankPage() {
       setBankTitle('');
       setBankDesc('');
       setSelectedBankId(id);
-      await loadData();
     } catch (err) {
       showToast('Gagal membuat bank soal', 'error', formatFirestoreErrorMessage(err));
     }
@@ -352,7 +345,6 @@ export function QuestionBankPage() {
 
       showToast(editingId ? 'Soal diperbarui' : 'Soal baru ditambahkan', 'success');
       setEditorOpen(false);
-      await loadData();
     } catch (err) {
       showToast('Gagal menyimpan soal', 'error', formatFirestoreErrorMessage(err));
     } finally {
@@ -389,7 +381,6 @@ export function QuestionBankPage() {
         profile.uid
       );
       showToast('Soal berhasil diduplikasi', 'success');
-      await loadData();
     } catch (err) {
       showToast('Gagal menduplikasi', 'error', formatFirestoreErrorMessage(err));
     }
@@ -401,7 +392,6 @@ export function QuestionBankPage() {
     }
     showToast(`${selectedIds.size} soal dihapus`, 'success');
     setSelectedIds(new Set());
-    await loadData();
   };
 
   const filteredQuestions = questions.filter((q) => {
@@ -1159,7 +1149,6 @@ export function QuestionBankPage() {
           await deleteQuestion(deleteTarget);
           showToast('Soal dihapus', 'success');
           setDeleteTarget(null);
-          await loadData();
         }}
       />
     </div>

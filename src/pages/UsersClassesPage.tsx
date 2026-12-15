@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Download,
   FileSpreadsheet,
+  IdCard,
   KeyRound,
   Plus,
   Search,
@@ -19,13 +21,13 @@ import { useToast } from '../context/ToastContext';
 import {
   deleteClassGroup,
   deleteSubject,
-  fetchClasses,
-  fetchSubjects,
-  fetchUsersPaginated,
   logActivity,
   provisionUserWithCredentials,
   saveClassGroup,
   saveSubject,
+  subscribeClasses,
+  subscribeSubjects,
+  subscribeUsers,
   updateUserProfileRecord,
 } from '../services/firestoreService';
 import {
@@ -38,7 +40,7 @@ import { ROLE_LABELS } from '../utils/crypto';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 export function UsersClassesPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<'users' | 'classes' | 'subjects'>('users');
@@ -90,45 +92,35 @@ export function UsersClassesPage() {
     label: string;
   } | null>(null);
 
-  const loadAll = async () => {
-    setLoading(true);
-    try {
-      const [usersRes, classesRes, subjectsRes] = await Promise.allSettled([
-        fetchUsersPaginated({ limitCount: 150 }),
-        fetchClasses(),
-        fetchSubjects(),
-      ]);
-
-      const failures: string[] = [];
-      if (usersRes.status === 'fulfilled') {
-        setUsers(usersRes.value.items);
-      } else {
-        failures.push(`Pengguna: ${formatFirestoreErrorMessage(usersRes.reason)}`);
-      }
-
-      if (classesRes.status === 'fulfilled') {
-        setClasses(classesRes.value);
-      } else {
-        failures.push(`Kelas: ${formatFirestoreErrorMessage(classesRes.reason)}`);
-      }
-
-      if (subjectsRes.status === 'fulfilled') {
-        setSubjects(subjectsRes.value);
-      } else {
-        failures.push(`Mata pelajaran: ${formatFirestoreErrorMessage(subjectsRes.reason)}`);
-      }
-
-      if (failures.length > 0) {
-        showToast('Sebagian data gagal dimuat', 'error', failures[0]);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadAll();
-  }, []);
+    if (!authReady || !profile) return;
+    setLoading(true);
+    const unsubs = [
+      subscribeUsers(
+        { limitCount: 200 },
+        (items) => {
+          setUsers(items);
+          setLoading(false);
+        },
+        (msg) => {
+          showToast('Gagal memuat daftar pengguna', 'error', msg);
+          setLoading(false);
+        }
+      ),
+      subscribeClasses(
+        (items) => setClasses(items),
+        (msg) => showToast('Gagal memuat daftar kelas', 'error', msg)
+      ),
+      subscribeSubjects(
+        (items) => setSubjects(items),
+        (msg) => showToast('Gagal memuat mata pelajaran', 'error', msg)
+      ),
+    ];
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [authReady, profile]);
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,7 +157,6 @@ export function UsersClassesPage() {
       setNewEmail('');
       setNewUsername('');
       setNewNisNisn('');
-      await loadAll();
     } catch (err) {
       showToast('Gagal membuat akun', 'error', formatFirestoreErrorMessage(err));
     } finally {
@@ -209,7 +200,6 @@ export function UsersClassesPage() {
         }
       }
       showToast(`Berhasil mengimpor ${success} dari ${parsed.length} peserta`, 'success');
-      await loadAll();
     } catch (err) {
       showToast('Gagal membaca file Excel/CSV', 'error', err instanceof Error ? err.message : undefined);
     } finally {
@@ -249,7 +239,6 @@ export function UsersClassesPage() {
       }
       showToast(`${created} akun peserta berhasil digenerate`, 'success');
       setBatchModalOpen(false);
-      await loadAll();
     } catch (err) {
       showToast('Gagal generate akun massal', 'error', formatFirestoreErrorMessage(err));
     } finally {
@@ -315,7 +304,6 @@ export function UsersClassesPage() {
       showToast('Kelas berhasil ditambahkan', 'success');
       setClassName('');
       setHomeroom('');
-      await loadAll();
     } catch (err) {
       showToast('Gagal menyimpan kelas', 'error', formatFirestoreErrorMessage(err));
     }
@@ -337,7 +325,6 @@ export function UsersClassesPage() {
       setSubjCode('');
       setSubjName('');
       setSubjDesc('');
-      await loadAll();
     } catch (err) {
       showToast('Gagal menyimpan mata pelajaran', 'error', formatFirestoreErrorMessage(err));
     }
@@ -465,6 +452,13 @@ export function UsersClassesPage() {
                 <Wand2 className="w-3.5 h-3.5" />
                 Generate Massal
               </button>
+              <Link
+                to="/exam-cards"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <IdCard className="w-3.5 h-3.5 text-emerald-600" />
+                Kartu Ujian
+              </Link>
               <button
                 type="button"
                 onClick={() => setUserModalOpen(true)}
@@ -993,7 +987,6 @@ export function UsersClassesPage() {
             }
             showToast('Data berhasil dihapus', 'success');
             setConfirmDelete(null);
-            await loadAll();
           } catch (err) {
             showToast('Gagal menghapus', 'error', formatFirestoreErrorMessage(err));
           }

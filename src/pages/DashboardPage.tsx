@@ -27,10 +27,10 @@ import { db } from '../firebase/config';
 import { useAuth } from '../context/AuthContext';
 import { useBranding } from '../context/BrandingContext';
 import {
-  fetchAnnouncements,
   fetchDashboardCounts,
-  fetchExamResults,
-  fetchExams,
+  subscribeAnnouncements,
+  subscribeExamResults,
+  subscribeExams,
 } from '../services/firestoreService';
 import type {
   ActivityLogItem,
@@ -64,37 +64,36 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (!authReady || !profile) return;
+    setLoading(true);
 
-    let active = true;
-    const loadInitial = async () => {
-      setLoading(true);
-      try {
-        const [examList, annList, resultList] = await Promise.all([
-          fetchExams(isStaff),
-          fetchAnnouncements(isStaff),
-          isStaff
-            ? fetchExamResults({})
-            : fetchExamResults({ userId: profile.uid, publishedOnly: true }),
-        ]);
-
-        if (isStaff) {
-          const c = await fetchDashboardCounts();
-          if (active) setCounts(c);
-        }
-
-        if (active) {
-          setExams(examList);
-          setAnnouncements(annList);
-          setResults(resultList);
-        }
-      } catch (err) {
-        console.warn('Dashboard load issue:', err);
-      } finally {
-        if (active) setLoading(false);
-      }
+    const refreshCounts = async () => {
+      if (!isStaff) return;
+      const c = await fetchDashboardCounts();
+      setCounts(c);
     };
 
-    loadInitial();
+    refreshCounts();
+
+    const unsubExams = subscribeExams(
+      isStaff,
+      (examList) => {
+        setExams(examList);
+        setLoading(false);
+        refreshCounts();
+      },
+      () => setLoading(false)
+    );
+
+    const unsubAnnouncements = subscribeAnnouncements(isStaff, (annList) => {
+      setAnnouncements(annList);
+    });
+
+    const unsubResults = subscribeExamResults(
+      isStaff ? {} : { userId: profile.uid, publishedOnly: true },
+      (resultList) => {
+        setResults(resultList);
+      }
+    );
 
     // Realtime listeners for live exam sessions and activity logs (bounded)
     const sessionQuery = isStaff
@@ -137,13 +136,16 @@ export function DashboardPage() {
         logQuery,
         (snap) => {
           setLogs(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ActivityLogItem, 'id'>) })));
+          refreshCounts();
         },
         (err) => console.warn('Log listener:', err.message)
       );
     }
 
     return () => {
-      active = false;
+      unsubExams();
+      unsubAnnouncements();
+      unsubResults();
       unsubSessions();
       if (unsubLogs) unsubLogs();
     };

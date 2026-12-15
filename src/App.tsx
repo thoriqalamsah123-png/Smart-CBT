@@ -19,6 +19,7 @@ import { ProctorDashboardPage } from './pages/ProctorDashboardPage';
 import { AnnouncementsPage } from './pages/AnnouncementsPage';
 import { ReportsBackupPage } from './pages/ReportsBackupPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ExamCardsPage } from './pages/ExamCardsPage';
 import type { UserRole } from './types';
 
 function ProtectedRoute({
@@ -132,6 +133,17 @@ export default function App() {
                     element={
                       <ProtectedRoute allowedRoles={['super_admin', 'admin', 'pengawas']}>
                         <ProctorDashboardPage />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  <Route
+                    path="/exam-cards"
+                    element={
+                      <ProtectedRoute
+                        allowedRoles={['super_admin', 'admin', 'guru', 'pengawas', 'peserta']}
+                      >
+                        <ExamCardsPage />
                       </ProtectedRoute>
                     }
                   />

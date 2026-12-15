@@ -4,13 +4,13 @@ import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { createNotificationBroadcast, fetchAnnouncements } from '../services/firestoreService';
+import { createNotificationBroadcast, subscribeAnnouncements } from '../services/firestoreService';
 import type { AnnouncementItem } from '../types';
 import { formatDateTimeId, generateSafeId } from '../utils/crypto';
 import { ConfirmModal } from '../components/ConfirmModal';
 
 export function AnnouncementsPage() {
-  const { profile } = useAuth();
+  const { profile, authReady } = useAuth();
   const { showToast } = useToast();
 
   const [list, setList] = useState<AnnouncementItem[]>([]);
@@ -26,19 +26,21 @@ export function AnnouncementsPage() {
   const isAdmin = profile ? ['super_admin', 'admin'].includes(profile.role) : false;
   const isStaff = profile ? ['super_admin', 'admin', 'guru', 'pengawas'].includes(profile.role) : false;
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const items = await fetchAnnouncements(isStaff);
-      setList(items);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    load();
-  }, [isStaff]);
+    if (!authReady || !profile) return;
+    setLoading(true);
+    return subscribeAnnouncements(
+      isStaff,
+      (items) => {
+        setList(items);
+        setLoading(false);
+      },
+      (msg) => {
+        showToast('Gagal memuat pengumuman', 'error', msg);
+        setLoading(false);
+      }
+    );
+  }, [authReady, profile, isStaff]);
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,7 +73,6 @@ export function AnnouncementsPage() {
       setTitle('');
       setContent('');
       setPinned(false);
-      await load();
     } catch (err) {
       showToast('Gagal menyimpan pengumuman', 'error', err instanceof Error ? err.message : undefined);
     } finally {
@@ -222,7 +223,6 @@ export function AnnouncementsPage() {
           await deleteDoc(doc(db, 'announcements', deleteId));
           showToast('Pengumuman dihapus', 'success');
           setDeleteId(null);
-          await load();
         }}
       />
     </div>

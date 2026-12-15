@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -15,11 +16,12 @@ import {
   where,
   writeBatch,
   type DocumentSnapshot,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
 import { db, getSecondaryAuth, storage } from '../firebase/config';
-import { OperationType, handleFirestoreError } from '../firebase/errors';
+import { OperationType, handleFirestoreError, formatFirestoreErrorMessage } from '../firebase/errors';
 import type {
   AcademicYear,
   ActivityLogItem,
@@ -38,6 +40,28 @@ import type {
   UserProfile,
 } from '../types';
 import { generateSafeId, normalizeLookupId } from '../utils/crypto';
+
+export interface ExamSupervisorRecord {
+  id: string;
+  examId: string;
+  examTitle?: string;
+  supervisorId: string;
+  supervisorName: string;
+  roomName?: string;
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface BackupRecordItem {
+  id: string;
+  actionType: 'export' | 'restore';
+  scope: string;
+  itemCount: number;
+  notes?: string;
+  createdByName?: string;
+  createdAt?: unknown;
+}
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
@@ -95,10 +119,74 @@ export async function logActivity(payload: {
   }
 }
 
+export async function processBrandingImageFile(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('File harus berupa gambar (PNG, JPG, WebP, atau SVG).');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Ukuran file gambar maksimal 10 MB.');
+  }
+
+  const readAsDataUrl = (blob: Blob) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+      reader.readAsDataURL(blob);
+    });
+
+  const rawDataUrl = await readAsDataUrl(file);
+  if (rawDataUrl.length <= 60000 && !file.type.includes('svg')) {
+    return rawDataUrl;
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Format gambar tidak dapat diproses oleh browser.'));
+    image.src = rawDataUrl;
+  });
+
+  const tryEncode = (maxDim: number, mime: string, quality?: number): string => {
+    const ratio = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+    const width = Math.max(1, Math.round((img.width || maxDim) * ratio));
+    const height = Math.max(1, Math.round((img.height || maxDim) * ratio));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawDataUrl;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL(mime, quality);
+  };
+
+  const candidates = [
+    () => tryEncode(220, 'image/png'),
+    () => tryEncode(180, 'image/png'),
+    () => tryEncode(220, 'image/webp', 0.86),
+    () => tryEncode(180, 'image/webp', 0.72),
+    () => tryEncode(160, 'image/jpeg', 0.8),
+    () => tryEncode(128, 'image/jpeg', 0.68),
+  ];
+
+  for (const gen of candidates) {
+    const out = gen();
+    if (out.length <= 72000) {
+      return out;
+    }
+  }
+
+  throw new Error('Gambar logo tetap terlalu besar setelah dikompresi. Gunakan logo dengan ukuran lebih ringkas.');
+}
+
 export async function uploadMediaFile(
   file: File,
   folder: 'branding' | 'questions'
 ): Promise<string> {
+  if (folder === 'branding') {
+    return processBrandingImageFile(file);
+  }
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   const path = `${folder}/${Date.now()}_${safeName}`;
   try {
@@ -106,7 +194,6 @@ export async function uploadMediaFile(
     await uploadBytes(fileRef, file);
     return await getDownloadURL(fileRef);
   } catch (err) {
-    // Fallback for small images (< 80KB) if Firebase Storage bucket rules are not yet initialized
     if (file.type.startsWith('image/') && file.size <= 80 * 1024) {
       return await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -129,6 +216,11 @@ export async function saveApplicationSettings(
   uid: string
 ): Promise<void> {
   const path = 'application_settings/global';
+  const cleanLogo = (settings.logoUrl || '').trim();
+  const cleanFavicon = (settings.faviconUrl || cleanLogo || '').trim();
+  if (cleanLogo.length > 80000 || cleanFavicon.length > 80000) {
+    throw new Error('Ukuran gambar logo melebihi batas 80KB Firestore. Silakan unggah ulang gambar.');
+  }
   try {
     await setDoc(
       doc(db, 'application_settings', 'global'),
@@ -137,8 +229,8 @@ export async function saveApplicationSettings(
         institutionName: settings.institutionName.trim().slice(0, 150),
         description: (settings.description || '').trim().slice(0, 500),
         primaryColor: settings.primaryColor,
-        logoUrl: (settings.logoUrl || '').trim().slice(0, 2000),
-        faviconUrl: (settings.faviconUrl || '').trim().slice(0, 2000),
+        logoUrl: cleanLogo,
+        faviconUrl: cleanFavicon,
         academicYear: settings.academicYear.trim().slice(0, 30),
         semester: settings.semester,
         examPeriod: (settings.examPeriod || '').trim().slice(0, 100),
@@ -764,4 +856,251 @@ export async function fetchIncidents(examId?: string): Promise<ProctorIncidentIt
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'proctor_incidents');
   }
+}
+
+export async function updateExamRoomInfo(
+  examId: string,
+  roomInfo: {
+    roomName?: string;
+    roomLocation?: string;
+    sessionLabel?: string;
+  }
+): Promise<void> {
+  const path = `exams/${examId}`;
+  try {
+    await setDoc(
+      doc(db, 'exams', examId),
+      {
+        roomName: (roomInfo.roomName || '').trim().slice(0, 100),
+        roomLocation: (roomInfo.roomLocation || '').trim().slice(0, 150),
+        sessionLabel: (roomInfo.sessionLabel || '').trim().slice(0, 80),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// Live Realtime Subscriptions (Multi-Device Firebase Sync)
+// ============================================================================
+export function subscribeUsers(
+  options: { roleFilter?: string; limitCount?: number },
+  onData: (items: UserProfile[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const lim = options.limitCount ?? 200;
+  const hasRoleFilter = Boolean(options.roleFilter && options.roleFilter !== 'all');
+  const constraints = [];
+  if (hasRoleFilter && options.roleFilter) {
+    constraints.push(where('role', '==', options.roleFilter));
+  } else {
+    constraints.push(orderBy('createdAt', 'desc'));
+  }
+  constraints.push(limit(lim));
+
+  return onSnapshot(
+    query(collection(db, 'users'), ...constraints),
+    (snap) => {
+      const items = snap.docs.map((d) => ({ ...(d.data() as UserProfile), uid: d.id }));
+      if (hasRoleFilter) {
+        items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      }
+      onData(items);
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeClasses(
+  onData: (items: ClassGroup[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'classes'), orderBy('name', 'asc'), limit(200)),
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClassGroup, 'id'>) })));
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeSubjects(
+  onData: (items: Subject[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'subjects'), orderBy('name', 'asc'), limit(200)),
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Subject, 'id'>) })));
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeQuestionBanks(
+  onData: (items: QuestionBank[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'question_banks'), orderBy('createdAt', 'desc'), limit(100)),
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuestionBank, 'id'>) })));
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeQuestions(
+  options: { bankId?: string; subjectId?: string; limitCount?: number },
+  onData: (items: QuestionItem[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const hasFilter = Boolean(options.bankId || options.subjectId);
+  const constraints = [];
+  if (options.bankId) {
+    constraints.push(where('bankId', '==', options.bankId));
+  } else if (options.subjectId) {
+    constraints.push(where('subjectId', '==', options.subjectId));
+  } else {
+    constraints.push(orderBy('createdAt', 'desc'));
+  }
+  constraints.push(limit(options.limitCount ?? 200));
+
+  return onSnapshot(
+    query(collection(db, 'questions'), ...constraints),
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuestionItem, 'id'>) }));
+      if (hasFilter) {
+        items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      }
+      onData(items);
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeExams(
+  isStaffUser: boolean,
+  onData: (items: ExamConfig[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const q = isStaffUser
+    ? query(collection(db, 'exams'), orderBy('createdAt', 'desc'), limit(100))
+    : query(
+        collection(db, 'exams'),
+        where('status', 'in', ['published', 'ongoing', 'completed']),
+        limit(100)
+      );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamConfig, 'id'>) }));
+      if (!isStaffUser) {
+        items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      }
+      onData(items);
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeExamSupervisors(
+  onData: (items: ExamSupervisorRecord[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'exam_supervisors'), limit(100)),
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamSupervisorRecord, 'id'>) })));
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeAnnouncements(
+  isStaffUser: boolean,
+  onData: (items: AnnouncementItem[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const q = isStaffUser
+    ? query(collection(db, 'announcements'), orderBy('createdAt', 'desc'), limit(50))
+    : query(
+        collection(db, 'announcements'),
+        where('targetRole', 'in', ['all', 'peserta']),
+        limit(30)
+      );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AnnouncementItem, 'id'>),
+      }));
+      if (!isStaffUser) {
+        items.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+      }
+      onData(items);
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeExamResults(
+  options: { examId?: string; userId?: string; publishedOnly?: boolean },
+  onData: (items: ExamResult[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  const constraints = [];
+  if (options.examId) constraints.push(where('examId', '==', options.examId));
+  if (options.userId) constraints.push(where('userId', '==', options.userId));
+  if (options.publishedOnly) constraints.push(where('published', '==', true));
+  constraints.push(limit(200));
+
+  return onSnapshot(
+    query(collection(db, 'exam_results'), ...constraints),
+    (snap) => {
+      const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ExamResult, 'id'>) }));
+      items.sort((a, b) => b.totalScore - a.totalScore);
+      onData(items);
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
+}
+
+export function subscribeBackups(
+  onData: (items: BackupRecordItem[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'backups'), orderBy('createdAt', 'desc'), limit(20)),
+    (snap) => {
+      onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BackupRecordItem, 'id'>) })));
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
 }
