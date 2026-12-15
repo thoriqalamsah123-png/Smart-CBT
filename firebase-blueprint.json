@@ -39,11 +39,36 @@
         "major": { "type": "string", "maxLength": 80 },
         "phone": { "type": "string", "maxLength": 30 },
         "photoUrl": { "type": "string", "maxLength": 2000 },
+        "inviteId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "createdBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["uid", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "PendingUser": {
+      "title": "PendingUser",
+      "description": "Pre-registered user invitation claimed automatically on first verified Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 64 },
+        "nisNisn": { "type": "string", "maxLength": 40 },
+        "role": { "type": "string", "enum": ["admin", "guru", "pengawas", "peserta"] },
+        "status": { "type": "string", "enum": ["pending", "claimed"] },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 100 },
+        "batchYear": { "type": "string", "maxLength": 20 },
+        "major": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "createdBy", "createdAt", "updatedAt"]
     },
     "AccountLookup": {
       "title": "AccountLookup",
@@ -446,6 +471,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profiles and RBAC role mappings."
+    },
+    "/pending_users/{inviteId}": {
+      "schema": { "$ref": "#/entities/PendingUser" },
+      "description": "Pre-registered user invitations awaiting first verified Google Sign-In."
     },
     "/account_lookup/{identifier}": {
       "schema": { "$ref": "#/entities/AccountLookup" },

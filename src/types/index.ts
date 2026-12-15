@@ -32,9 +32,30 @@ export interface UserProfile {
   major?: string;
   phone?: string;
   photoUrl?: string;
+  inviteId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   createdBy?: string;
+}
+
+export interface PendingUserInvite {
+  id: string;
+  email: string;
+  displayName: string;
+  username?: string;
+  nisNisn?: string;
+  role: Exclude<UserRole, 'super_admin'>;
+  status: 'pending' | 'claimed';
+  classId?: string;
+  className?: string;
+  batchYear?: string;
+  major?: string;
+  phone?: string;
+  claimedUid?: string;
+  claimedAt?: unknown;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface AcademicYear {

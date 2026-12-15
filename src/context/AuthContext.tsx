@@ -11,10 +11,22 @@ import {
   updateProfile as updateFirebaseAuthProfile,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured, testFirestoreConnection } from '../firebase/config';
 import { OperationType, handleFirestoreError } from '../firebase/errors';
-import type { UserProfile, UserRole } from '../types';
+import type { PendingUserInvite, UserProfile, UserRole } from '../types';
 import { normalizeLookupId } from '../utils/crypto';
 
 const SUPER_ADMIN_EMAIL = 'thoriqalamsah123@gmail.com';
@@ -82,18 +94,97 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!snap.exists()) {
           const isOwnerAdmin =
             user.email?.toLowerCase() === SUPER_ADMIN_EMAIL && user.emailVerified;
-          const initialProfile: UserProfile = {
+
+          let matchedInviteId: string | null = null;
+          let matchedInvite: PendingUserInvite | null = null;
+
+          if (user.email && user.emailVerified) {
+            try {
+              const inviteSnap = await getDocs(
+                query(
+                  collection(db, 'pending_users'),
+                  where('email', '==', user.email.toLowerCase()),
+                  limit(5)
+                )
+              );
+              const pendingDoc = inviteSnap.docs.find(
+                (d) => (d.data() as PendingUserInvite).status === 'pending'
+              );
+              if (pendingDoc) {
+                matchedInviteId = pendingDoc.id;
+                matchedInvite = {
+                  id: pendingDoc.id,
+                  ...(pendingDoc.data() as Omit<PendingUserInvite, 'id'>),
+                };
+              }
+            } catch (inviteErr) {
+              console.warn('Pending invite lookup skipped:', inviteErr);
+            }
+          }
+
+          const rawProfile: Record<string, unknown> = {
             uid: user.uid,
-            email: user.email || `${user.uid}@smartcbt.local`,
-            displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna Baru',
-            role: isOwnerAdmin ? 'super_admin' : 'peserta',
+            email: user.email?.toLowerCase() || `${user.uid}@smartcbt.local`,
+            displayName:
+              matchedInvite?.displayName ||
+              user.displayName ||
+              user.email?.split('@')[0] ||
+              'Pengguna Baru',
+            username: matchedInvite?.username || undefined,
+            nisNisn: matchedInvite?.nisNisn || undefined,
+            role: isOwnerAdmin ? 'super_admin' : matchedInvite?.role || 'peserta',
             status: 'active',
+            classId: matchedInvite?.classId || undefined,
+            className: matchedInvite?.className || undefined,
+            batchYear: matchedInvite?.batchYear || undefined,
+            major: matchedInvite?.major || undefined,
+            phone: matchedInvite?.phone || undefined,
             photoUrl: user.photoURL || '',
+            inviteId: matchedInviteId || undefined,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
             createdBy: user.uid,
           };
-          await setDoc(userRef, initialProfile);
+
+          const cleanInitialProfile = Object.fromEntries(
+            Object.entries(rawProfile).filter(([, v]) => v !== undefined)
+          );
+
+          if (matchedInviteId && matchedInvite) {
+            const batch = writeBatch(db);
+            batch.set(userRef, cleanInitialProfile);
+            batch.update(doc(db, 'pending_users', matchedInviteId), {
+              status: 'claimed',
+              claimedUid: user.uid,
+              claimedAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            if (matchedInvite.username?.trim()) {
+              const uKey = normalizeLookupId(matchedInvite.username, 'username');
+              batch.set(doc(db, 'account_lookup', uKey), {
+                uid: user.uid,
+                email: user.email?.toLowerCase() || '',
+                identifier: matchedInvite.username.trim().toLowerCase(),
+                identifierType: 'username',
+                active: true,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            if (matchedInvite.nisNisn?.trim()) {
+              const nKey = normalizeLookupId(matchedInvite.nisNisn, 'nisn');
+              batch.set(doc(db, 'account_lookup', nKey), {
+                uid: user.uid,
+                email: user.email?.toLowerCase() || '',
+                identifier: matchedInvite.nisNisn.trim(),
+                identifierType: 'nisn',
+                active: true,
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          } else {
+            await setDoc(userRef, cleanInitialProfile);
+          }
         }
       } catch (err) {
         console.error('Error initializing user profile:', err);

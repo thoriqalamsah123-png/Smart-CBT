@@ -117,7 +117,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'username', 'nisNisn', 'role', 'status',
           'classId', 'className', 'batchYear', 'major', 'phone', 'photoUrl',
-          'createdAt', 'updatedAt', 'createdBy'
+          'inviteId', 'createdAt', 'updatedAt', 'createdBy'
         ])
         && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
         && data.email is string && data.email.size() > 0 && data.email.size() <= 200
@@ -132,7 +132,33 @@ service cloud.firestore {
         && isOptionalString(data, 'major', 80)
         && isOptionalString(data, 'phone', 30)
         && isOptionalString(data, 'photoUrl', 2000)
+        && isOptionalString(data, 'inviteId', 128)
         && isOptionalString(data, 'createdBy', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPendingUser(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'email', 'displayName', 'username', 'nisNisn', 'role', 'status',
+          'classId', 'className', 'batchYear', 'major', 'phone',
+          'claimedUid', 'claimedAt', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && isOptionalString(data, 'username', 64)
+        && isOptionalString(data, 'nisNisn', 40)
+        && data.role in ['admin', 'guru', 'pengawas', 'peserta']
+        && data.status in ['pending', 'claimed']
+        && isOptionalString(data, 'classId', 128)
+        && isOptionalString(data, 'className', 100)
+        && isOptionalString(data, 'batchYear', 20)
+        && isOptionalString(data, 'major', 80)
+        && isOptionalString(data, 'phone', 30)
+        && isOptionalString(data, 'claimedUid', 128)
+        && (!('claimedAt' in data) || data.claimedAt is timestamp)
+        && data.createdBy is string && data.createdBy.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -529,8 +555,20 @@ service cloud.firestore {
           || (isAdminOrSuper() && incoming().role != 'super_admin')
           || (
             isOwner(userId)
-            && incoming().role == 'peserta'
             && incoming().status == 'active'
+            && (
+              incoming().role == 'peserta'
+              || (
+                request.auth.token.email_verified == true
+                && 'inviteId' in incoming()
+                && isValidId(incoming().inviteId)
+                && exists(/databases/$(database)/documents/pending_users/$(incoming().inviteId))
+                && get(/databases/$(database)/documents/pending_users/$(incoming().inviteId)).data.status == 'pending'
+                && get(/databases/$(database)/documents/pending_users/$(incoming().inviteId)).data.email == request.auth.token.email
+                && get(/databases/$(database)/documents/pending_users/$(incoming().inviteId)).data.role == incoming().role
+                && incoming().role != 'super_admin'
+              )
+            )
           )
         );
       allow update: if isValidId(userId)
@@ -550,6 +588,51 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(userId) && isSuperAdmin() && !isOwner(userId);
+    }
+
+    match /pending_users/{inviteId} {
+      allow get: if isValidId(inviteId) && (
+        isAdminOrSuper()
+        || (
+          isSignedIn()
+          && request.auth.token.email_verified == true
+          && existing().email == request.auth.token.email
+        )
+      );
+      allow list: if isAdminOrSuper() || (
+        isSignedIn()
+        && request.auth.token.email_verified == true
+        && existing().email == request.auth.token.email
+      );
+      allow create: if isValidId(inviteId)
+        && isAdminOrSuper()
+        && isValidPendingUser(incoming())
+        && incoming().status == 'pending'
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isSuperAdmin() || incoming().role != 'admin');
+      allow update: if isValidId(inviteId)
+        && isSignedIn()
+        && isValidPendingUser(incoming())
+        && incoming().email == existing().email
+        && incoming().role == existing().role
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdminOrSuper()
+          || (
+            request.auth.token.email_verified == true
+            && existing().email == request.auth.token.email
+            && existing().status == 'pending'
+            && incoming().status == 'claimed'
+            && incoming().claimedUid == request.auth.uid
+            && incoming().claimedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedUid', 'claimedAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(inviteId) && isAdminOrSuper();
     }
 
     match /account_lookup/{identifier} {

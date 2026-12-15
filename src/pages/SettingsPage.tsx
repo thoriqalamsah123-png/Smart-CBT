@@ -397,10 +397,24 @@ export function SettingsPage() {
           </div>
         )}
 
-        <p className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5 pt-1">
-          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-          Aturan keamanan Firestore (RBAC &amp; isolasi kunci soal) dan konfigurasi SPA Vercel (<code>vercel.json</code>) telah aktif.
-        </p>
+        <div className="space-y-1.5 pt-1 text-slate-500 dark:text-slate-400">
+          <p className="flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            Aturan keamanan Firestore (RBAC &amp; isolasi kunci soal) dan konfigurasi SPA Vercel (<code>vercel.json</code>) telah aktif.
+          </p>
+          <p className="pl-5 text-[11px]">
+            Untuk membuat akun dengan Email &amp; Password dari panel Admin, pastikan metode login <strong>Email/Password</strong> sudah diaktifkan pada{' '}
+            <a
+              href={`https://console.firebase.google.com/project/${firebaseProjectId}/authentication/providers`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-emerald-700 dark:text-emerald-400 font-semibold underline"
+            >
+              Firebase Console &rarr; Authentication &rarr; Sign-in method
+            </a>
+            .
+          </p>
+        </div>
       </div>
     </div>
   );

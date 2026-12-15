@@ -10,6 +10,7 @@ import {
   isFirebaseConfigured,
 } from '../firebase/config';
 import { diagnoseFirebaseAuthConfig } from '../firebase/diagnostics';
+import { formatFirestoreErrorMessage, isOperationNotAllowedError } from '../firebase/errors';
 
 export function LoginPage() {
   const {
@@ -96,14 +97,13 @@ export function LoginPage() {
         setMode('login');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('auth/operation-not-allowed')) {
+      const friendlyMsg = formatFirestoreErrorMessage(err, firebaseProjectId);
+      if (isOperationNotAllowedError(err)) {
         setProviderNotice(
-          'Provider Email/Password belum diaktifkan pada Firebase Console. Silakan aktifkan melalui Firebase Console > Authentication > Sign-in method > Email/Password, atau gunakan tombol Masuk dengan Google.'
+          `Provider Email/Password belum diaktifkan pada proyek "${firebaseProjectId}". Aktifkan melalui Firebase Console > Authentication > Sign-in method > Email/Password, atau gunakan tombol "Masuk dengan Google".`
         );
-      } else {
-        showToast('Autentikasi gagal', 'error', msg);
       }
+      showToast('Autentikasi gagal', 'error', friendlyMsg);
     } finally {
       setSubmitting(false);
     }

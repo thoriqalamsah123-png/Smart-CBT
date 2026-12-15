@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
+  Clock,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   IdCard,
   KeyRound,
+  MailCheck,
   Plus,
   Search,
   Trash2,
@@ -14,18 +18,21 @@ import {
   Wand2,
 } from 'lucide-react';
 import { sendPasswordResetEmail } from 'firebase/auth';
-import { auth } from '../firebase/config';
-import { formatFirestoreErrorMessage } from '../firebase/errors';
+import { auth, firebaseProjectId } from '../firebase/config';
+import { formatFirestoreErrorMessage, isOperationNotAllowedError } from '../firebase/errors';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import {
+  createPendingUserInvite,
   deleteClassGroup,
+  deletePendingUserInvite,
   deleteSubject,
   logActivity,
   provisionUserWithCredentials,
   saveClassGroup,
   saveSubject,
   subscribeClasses,
+  subscribePendingUsers,
   subscribeSubjects,
   subscribeUsers,
   updateUserProfileRecord,
@@ -35,7 +42,7 @@ import {
   exportUsersToExcel,
   parseUsersSpreadsheet,
 } from '../services/exportService';
-import type { ClassGroup, Subject, UserProfile, UserRole } from '../types';
+import type { ClassGroup, PendingUserInvite, Subject, UserProfile, UserRole } from '../types';
 import { ROLE_LABELS } from '../utils/crypto';
 import { ConfirmModal } from '../components/ConfirmModal';
 
@@ -45,6 +52,7 @@ export function UsersClassesPage() {
 
   const [tab, setTab] = useState<'users' | 'classes' | 'subjects'>('users');
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [pendingUsers, setPendingUsers] = useState<PendingUserInvite[]>([]);
   const [classes, setClasses] = useState<ClassGroup[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,6 +63,7 @@ export function UsersClassesPage() {
 
   // Create user modal
   const [userModalOpen, setUserModalOpen] = useState(false);
+  const [provisionMode, setProvisionMode] = useState<'credentials' | 'google_invite'>('credentials');
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('SmartCBT2026!');
@@ -65,6 +74,8 @@ export function UsersClassesPage() {
   const [newBatchYear, setNewBatchYear] = useState('2026');
   const [newMajor, setNewMajor] = useState('');
   const [savingUser, setSavingUser] = useState(false);
+  const [emailProviderDisabled, setEmailProviderDisabled] = useState(false);
+  const [userFormError, setUserFormError] = useState<string | null>(null);
 
   // Batch generator modal
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -107,6 +118,12 @@ export function UsersClassesPage() {
           setLoading(false);
         }
       ),
+      subscribePendingUsers(
+        (items) => setPendingUsers(items.filter((item) => item.status === 'pending')),
+        () => {
+          // Non-admin staff won't list pending_users; ignore silently
+        }
+      ),
       subscribeClasses(
         (items) => setClasses(items),
         (msg) => showToast('Gagal memuat daftar kelas', 'error', msg)
@@ -122,16 +139,107 @@ export function UsersClassesPage() {
     };
   }, [authReady, profile]);
 
+  const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/providers`;
+
+  const resetUserForm = () => {
+    setNewName('');
+    setNewEmail('');
+    setNewUsername('');
+    setNewNisNisn('');
+    setNewClassId('');
+    setNewMajor('');
+    setUserFormError(null);
+  };
+
+  const submitAsGoogleInvite = async (roleOverride?: Exclude<UserRole, 'super_admin'>) => {
+    if (!profile) return;
+    const effectiveRole = roleOverride ?? newRole;
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    if (!newName.trim() || !normalizedEmail) {
+      setUserFormError('Nama lengkap dan alamat email wajib diisi.');
+      return;
+    }
+    if (effectiveRole === 'super_admin') {
+      setUserFormError('Pra-registrasi Google hanya mendukung role Peserta, Guru, Pengawas, atau Administrator.');
+      return;
+    }
+    const existingActive = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    if (existingActive) {
+      setUserFormError(`Email ${normalizedEmail} sudah terdaftar aktif. Silakan ubah role atau kelas langsung pada tabel pengguna.`);
+      return;
+    }
+    const existingPending = pendingUsers.find((p) => p.email.toLowerCase() === normalizedEmail);
+    if (existingPending) {
+      setUserFormError(`Email ${normalizedEmail} sudah ada dalam daftar Pra-Registrasi Google.`);
+      return;
+    }
+
+    setSavingUser(true);
+    setUserFormError(null);
+    try {
+      const cls = classes.find((c) => c.id === newClassId);
+      await createPendingUserInvite(
+        {
+          displayName: newName,
+          email: normalizedEmail,
+          username: newUsername || undefined,
+          nisNisn: newNisNisn || undefined,
+          role: effectiveRole,
+          classId: cls?.id,
+          className: cls?.name,
+          batchYear: newBatchYear || cls?.batchYear,
+          major: newMajor || cls?.major,
+        },
+        profile.uid
+      );
+      await logActivity({
+        userId: profile.uid,
+        userName: profile.displayName,
+        userRole: profile.role,
+        action: 'Menambahkan pra-registrasi akun Google',
+        category: 'admin',
+        details: `${newName} (${effectiveRole}) - ${normalizedEmail}`,
+      });
+      showToast(
+        'Pra-registrasi akun Google berhasil disimpan',
+        'success',
+        'Pengguna dapat langsung masuk melalui tombol "Masuk dengan Google" dan role otomatis aktif.'
+      );
+      setUserModalOpen(false);
+      resetUserForm();
+    } catch (err) {
+      const msg = formatFirestoreErrorMessage(err, firebaseProjectId);
+      setUserFormError(msg);
+      showToast('Gagal menyimpan pra-registrasi akun', 'error', msg);
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    setUserFormError(null);
+
+    if (provisionMode === 'google_invite') {
+      await submitAsGoogleInvite();
+      return;
+    }
+
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    const existingActive = users.find((u) => u.email.toLowerCase() === normalizedEmail);
+    if (existingActive) {
+      setUserFormError(`Email ${normalizedEmail} sudah terdaftar pada tabel pengguna.`);
+      return;
+    }
+
     setSavingUser(true);
     try {
       const cls = classes.find((c) => c.id === newClassId);
       await provisionUserWithCredentials(
         {
           displayName: newName,
-          email: newEmail,
+          email: normalizedEmail,
           password: newPassword,
           username: newUsername || undefined,
           nisNisn: newNisNisn || undefined,
@@ -153,12 +261,14 @@ export function UsersClassesPage() {
       });
       showToast('Akun pengguna berhasil dibuat', 'success');
       setUserModalOpen(false);
-      setNewName('');
-      setNewEmail('');
-      setNewUsername('');
-      setNewNisNisn('');
+      resetUserForm();
     } catch (err) {
-      showToast('Gagal membuat akun', 'error', formatFirestoreErrorMessage(err));
+      const msg = formatFirestoreErrorMessage(err, firebaseProjectId);
+      if (isOperationNotAllowedError(err)) {
+        setEmailProviderDisabled(true);
+      }
+      setUserFormError(msg);
+      showToast('Gagal membuat akun', 'error', msg);
     } finally {
       setSavingUser(false);
     }
@@ -174,6 +284,7 @@ export function UsersClassesPage() {
         return;
       }
       let success = 0;
+      let providerBlocked = false;
       for (const row of parsed.slice(0, 50)) {
         const matchedClass = classes.find(
           (c) => c.name.toLowerCase() === (row.className || '').toLowerCase()
@@ -196,10 +307,23 @@ export function UsersClassesPage() {
           );
           success++;
         } catch (innerErr) {
+          if (isOperationNotAllowedError(innerErr)) {
+            providerBlocked = true;
+            setEmailProviderDisabled(true);
+            break;
+          }
           console.warn(`Skip ${row.email}:`, innerErr);
         }
       }
-      showToast(`Berhasil mengimpor ${success} dari ${parsed.length} peserta`, 'success');
+      if (providerBlocked) {
+        showToast(
+          'Import dihentikan: Provider Email/Password belum aktif',
+          'error',
+          `Aktifkan Email/Password pada Firebase Console proyek ${firebaseProjectId} (Authentication > Sign-in method).`
+        );
+      } else {
+        showToast(`Berhasil mengimpor ${success} dari ${parsed.length} peserta`, 'success');
+      }
     } catch (err) {
       showToast('Gagal membaca file Excel/CSV', 'error', err instanceof Error ? err.message : undefined);
     } finally {
@@ -240,7 +364,10 @@ export function UsersClassesPage() {
       showToast(`${created} akun peserta berhasil digenerate`, 'success');
       setBatchModalOpen(false);
     } catch (err) {
-      showToast('Gagal generate akun massal', 'error', formatFirestoreErrorMessage(err));
+      if (isOperationNotAllowedError(err)) {
+        setEmailProviderDisabled(true);
+      }
+      showToast('Gagal generate akun massal', 'error', formatFirestoreErrorMessage(err, firebaseProjectId));
     } finally {
       setSavingUser(false);
     }
@@ -461,7 +588,10 @@ export function UsersClassesPage() {
               </Link>
               <button
                 type="button"
-                onClick={() => setUserModalOpen(true)}
+                onClick={() => {
+                  setUserFormError(null);
+                  setUserModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -469,6 +599,59 @@ export function UsersClassesPage() {
               </button>
             </div>
           </div>
+
+          {emailProviderDisabled && (
+            <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs text-amber-950 dark:text-amber-100 space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-semibold">
+                      Provider Email/Password Belum Aktif di Firebase Console ({firebaseProjectId})
+                    </p>
+                    <p className="text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
+                      Error <code className="px-1 py-0.5 rounded bg-amber-200/60 dark:bg-amber-900/60">auth/operation-not-allowed</code> terjadi karena pembuatan akun dengan kata sandi memerlukan metode login <strong>Email/Password</strong> yang diaktifkan terlebih dahulu.
+                    </p>
+                    <ol className="list-decimal pl-4 space-y-0.5 text-amber-900/90 dark:text-amber-200/90">
+                      <li>Buka Firebase Console &rarr; <strong>Authentication</strong> &rarr; <strong>Sign-in method</strong>.</li>
+                      <li>Klik <strong>Email/Password</strong>, aktifkan tombol <strong>Enable</strong>, lalu klik <strong>Save</strong>.</li>
+                      <li>Atau gunakan tab <strong>Pra-Registrasi Google</strong> saat menekan <strong>Tambah Akun</strong> tanpa perlu menunggu aktivasi Email/Password.</li>
+                    </ol>
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <a
+                        href={firebaseProvidersUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+                      >
+                        Buka Sign-in Method di Firebase Console
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProvisionMode('google_invite');
+                          setUserFormError(null);
+                          setUserModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-white dark:bg-slate-900 font-semibold hover:bg-amber-100/60 dark:hover:bg-slate-800"
+                      >
+                        <MailCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        Tambah via Pra-Registrasi Google
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEmailProviderDisabled(false)}
+                  className="text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:underline shrink-0"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Users Table */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
@@ -559,6 +742,79 @@ export function UsersClassesPage() {
               </table>
             )}
           </div>
+
+          {pendingUsers.length > 0 && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/60">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-600" />
+                  <div>
+                    <h3 className="text-xs font-semibold">
+                      Pra-Registrasi Akun Google ({pendingUsers.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Role &amp; kelas otomatis aktif saat pengguna login pertama kali menggunakan tombol &ldquo;Masuk dengan Google&rdquo;.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400">
+                  <tr>
+                    <th className="py-2.5 px-4 font-semibold">Nama &amp; Email Google</th>
+                    <th className="py-2.5 px-4 font-semibold">Username / NISN</th>
+                    <th className="py-2.5 px-4 font-semibold">Kelas</th>
+                    <th className="py-2.5 px-4 font-semibold">Role Ditetapkan</th>
+                    <th className="py-2.5 px-4 font-semibold">Status</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {pendingUsers.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                      <td className="py-2.5 px-4">
+                        <p className="font-semibold text-slate-900 dark:text-slate-100">
+                          {inv.displayName}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400">{inv.email}</p>
+                      </td>
+                      <td className="py-2.5 px-4 font-mono-num text-slate-600 dark:text-slate-300">
+                        {inv.username || '-'} / {inv.nisNisn || '-'}
+                      </td>
+                      <td className="py-2.5 px-4">{inv.className || '-'}</td>
+                      <td className="py-2.5 px-4 font-medium">{ROLE_LABELS[inv.role] || inv.role}</td>
+                      <td className="py-2.5 px-4">
+                        <span className="text-amber-600 dark:text-amber-400 font-medium">
+                          Menunggu Login Google
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await deletePendingUserInvite(inv.id);
+                              showToast('Pra-registrasi dibatalkan', 'success');
+                            } catch (err) {
+                              showToast(
+                                'Gagal menghapus pra-registrasi',
+                                'error',
+                                formatFirestoreErrorMessage(err)
+                              );
+                            }
+                          }}
+                          title="Batalkan pra-registrasi"
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -765,12 +1021,91 @@ export function UsersClassesPage() {
 
       {/* Create Single User Modal */}
       {userModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs overflow-y-auto">
           <form
             onSubmit={handleCreateUser}
-            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4"
+            className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4 my-8"
           >
-            <h3 className="text-base font-semibold">Tambah Pengguna Baru</h3>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold">Tambah Pengguna Baru</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Pilih metode aktivasi akun peserta, guru, pengawas, atau admin.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+              <button
+                type="button"
+                onClick={() => {
+                  setProvisionMode('credentials');
+                  setUserFormError(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                  provisionMode === 'credentials'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                Email &amp; Password
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProvisionMode('google_invite');
+                  if (newRole === 'super_admin') setNewRole('admin');
+                  setUserFormError(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                  provisionMode === 'google_invite'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                Pra-Registrasi Google
+              </button>
+            </div>
+
+            {provisionMode === 'google_invite' && (
+              <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 text-[11px] text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                Pengguna cukup login dengan tombol <strong>Masuk dengan Google</strong> menggunakan alamat email di bawah. Role, kelas, dan NISN otomatis aktif tanpa perlu kata sandi awal.
+              </div>
+            )}
+
+            {userFormError && (
+              <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-950 dark:text-amber-100 space-y-2">
+                <p className="leading-relaxed">{userFormError}</p>
+                {emailProviderDisabled && provisionMode === 'credentials' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={savingUser}
+                      onClick={() => {
+                        setProvisionMode('google_invite');
+                        const nextRole = newRole === 'super_admin' ? 'admin' : newRole;
+                        if (newRole === 'super_admin') setNewRole('admin');
+                        void submitAsGoogleInvite(nextRole);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                    >
+                      <MailCheck className="w-3.5 h-3.5" />
+                      Simpan sebagai Pra-Registrasi Google
+                    </button>
+                    <a
+                      href={firebaseProvidersUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 font-semibold hover:bg-amber-100/60 dark:hover:bg-slate-800"
+                    >
+                      Aktifkan di Firebase Console
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium mb-1">Nama Lengkap</label>
@@ -783,26 +1118,31 @@ export function UsersClassesPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Email</label>
+                <label className="block text-xs font-medium mb-1">
+                  {provisionMode === 'google_invite' ? 'Email Google Pengguna' : 'Email'}
+                </label>
                 <input
                   type="email"
                   required
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="nama@gmail.com"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Password Awal</label>
-                <input
-                  type="text"
-                  required
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
-                />
-              </div>
+              {provisionMode === 'credentials' && (
+                <div>
+                  <label className="block text-xs font-medium mb-1">Password Awal</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={6}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium mb-1">Role</label>
                 <select
@@ -814,7 +1154,7 @@ export function UsersClassesPage() {
                   <option value="guru">Guru</option>
                   <option value="pengawas">Pengawas</option>
                   <option value="admin">Administrator</option>
-                  {profile?.role === 'super_admin' && (
+                  {profile?.role === 'super_admin' && provisionMode === 'credentials' && (
                     <option value="super_admin">Super Admin</option>
                   )}
                 </select>
@@ -865,7 +1205,10 @@ export function UsersClassesPage() {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setUserModalOpen(false)}
+                onClick={() => {
+                  setUserModalOpen(false);
+                  setUserFormError(null);
+                }}
                 className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium"
               >
                 Batal
@@ -875,7 +1218,11 @@ export function UsersClassesPage() {
                 disabled={savingUser}
                 className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
               >
-                {savingUser ? 'Memproses...' : 'Buat Akun'}
+                {savingUser
+                  ? 'Memproses...'
+                  : provisionMode === 'google_invite'
+                    ? 'Simpan Pra-Registrasi'
+                    : 'Buat Akun'}
               </button>
             </div>
           </form>

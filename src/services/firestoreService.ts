@@ -33,6 +33,7 @@ import type {
   ExamSecret,
   ExamSession,
   NotificationItem,
+  PendingUserInvite,
   ProctorIncidentItem,
   QuestionBank,
   QuestionItem,
@@ -355,6 +356,80 @@ export async function provisionUserWithCredentials(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
   }
+}
+
+export async function createPendingUserInvite(
+  payload: {
+    displayName: string;
+    email: string;
+    username?: string;
+    nisNisn?: string;
+    role: Exclude<UserProfile['role'], 'super_admin'>;
+    classId?: string;
+    className?: string;
+    batchYear?: string;
+    major?: string;
+    phone?: string;
+  },
+  adminUid: string
+): Promise<PendingUserInvite> {
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  const id = generateSafeId('inv');
+  const path = `pending_users/${id}`;
+  const docData = stripUndefined({
+    email: normalizedEmail,
+    displayName: payload.displayName.trim().slice(0, 120),
+    username: payload.username?.trim().toLowerCase() || undefined,
+    nisNisn: payload.nisNisn?.trim() || undefined,
+    role: payload.role,
+    status: 'pending',
+    classId: payload.classId || undefined,
+    className: payload.className || undefined,
+    batchYear: payload.batchYear || undefined,
+    major: payload.major || undefined,
+    phone: payload.phone || undefined,
+    createdBy: adminUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await setDoc(doc(db, 'pending_users', id), docData);
+    return {
+      id,
+      ...(docData as Omit<PendingUserInvite, 'id'>),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePendingUserInvite(inviteId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'pending_users', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `pending_users/${inviteId}`);
+  }
+}
+
+export function subscribePendingUsers(
+  onData: (items: PendingUserInvite[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  return onSnapshot(
+    query(collection(db, 'pending_users'), orderBy('createdAt', 'desc'), limit(200)),
+    (snap) => {
+      onData(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<PendingUserInvite, 'id'>),
+        }))
+      );
+    },
+    (err) => {
+      onError?.(formatFirestoreErrorMessage(err));
+    }
+  );
 }
 
 export async function updateUserProfileRecord(

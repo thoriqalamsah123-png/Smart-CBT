@@ -52,7 +52,63 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export function formatFirestoreErrorMessage(error: unknown): string {
+export function isOperationNotAllowedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return (
+    code.includes('auth/operation-not-allowed') ||
+    msg.includes('auth/operation-not-allowed') ||
+    msg.includes('OPERATION_NOT_ALLOWED')
+  );
+}
+
+export function formatFirebaseAuthError(error: unknown, projectId?: string): string | null {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const combined = `${code} ${raw}`;
+
+  if (
+    combined.includes('auth/operation-not-allowed') ||
+    combined.includes('OPERATION_NOT_ALLOWED')
+  ) {
+    const projectLabel = projectId ? ` pada proyek "${projectId}"` : '';
+    return `Provider login Email/Password belum diaktifkan di Firebase Console${projectLabel}. Aktifkan menu Authentication > Sign-in method > Email/Password, atau gunakan mode Pra-Registrasi Akun Google.`;
+  }
+  if (combined.includes('auth/email-already-in-use')) {
+    return 'Email tersebut sudah terdaftar pada Firebase Authentication.';
+  }
+  if (combined.includes('auth/invalid-email')) {
+    return 'Format alamat email tidak valid.';
+  }
+  if (combined.includes('auth/weak-password')) {
+    return 'Kata sandi terlalu lemah. Gunakan minimal 6 karakter kombinasi huruf dan angka.';
+  }
+  if (combined.includes('auth/unauthorized-domain')) {
+    return 'Domain aplikasi saat ini belum terdaftar pada Authorized domains di Firebase Console.';
+  }
+  if (
+    combined.includes('auth/user-not-found') ||
+    combined.includes('auth/wrong-password') ||
+    combined.includes('auth/invalid-credential')
+  ) {
+    return 'Email/NISN atau kata sandi tidak sesuai.';
+  }
+  if (combined.includes('auth/too-many-requests')) {
+    return 'Terlalu banyak percobaan login. Silakan tunggu beberapa menit lalu coba lagi.';
+  }
+  return null;
+}
+
+export function formatFirestoreErrorMessage(error: unknown, projectId?: string): string {
+  const authFriendly = formatFirebaseAuthError(error, projectId);
+  if (authFriendly) return authFriendly;
+
   const raw = error instanceof Error ? error.message : String(error ?? '');
   if (!raw) return 'Terjadi kesalahan saat mengakses database.';
   try {
